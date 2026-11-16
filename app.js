@@ -83,6 +83,7 @@ let editingId = null;      // library prompt currently loaded (null = new/draft)
 let values = {};           // variable name → current value
 let history = [];
 let searchQuery = "";
+let dirty = false; // unsaved editor changes
 
 const draft = { title: "", template: "" };
 
@@ -154,7 +155,7 @@ function uid() {
 }
 
 function timeAgo(ts) {
-  const s = Math.floor((Date.now() - ts) / 1000);
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
@@ -170,12 +171,19 @@ function toast(msg) {
 }
 
 /* ---------- Editor ---------- */
+function confirmDiscard() {
+  if (!dirty) return true;
+  if (!draft.title.trim() && !draft.template.trim()) return true;
+  return confirm("You have unsaved changes. Replace the current draft?");
+}
+
 function loadIntoEditor({ id, title, template }) {
   editingId = id ?? null;
   draft.title = title || "";
   draft.template = template || "";
   titleInput.value = draft.title;
   templateText.value = draft.template;
+  dirty = false;
   renderVars();
   renderPreview();
   persistDraft();
@@ -193,6 +201,7 @@ function persistDraft() {
 function onEditorInput() {
   draft.title = titleInput.value;
   draft.template = templateText.value;
+  dirty = true;
   renderVars();
   renderPreview();
   persistDraft();
@@ -339,6 +348,7 @@ function saveToLibrary() {
   }
 
   saveJSON("promptforge.library", library);
+  dirty = false;
   persistDraft();
   renderLibrary();
 }
@@ -362,6 +372,7 @@ function deletePrompt(id) {
 }
 
 function newPrompt() {
+  if (!confirmDiscard()) return;
   editingId = null;
   values = {};
   loadIntoEditor({ title: "", template: "" });
@@ -420,15 +431,16 @@ function makeListItem({ id, icon, title, tags, favorite }, isMine) {
   li.addEventListener("click", () => {
     const p = isMine ? library.find((x) => x.id === id) : BUILT_INS.find((x) => x.id === id);
     if (!p) return;
-    if (!isMine) {
-      // built-ins open as a fresh copy; saving creates a new library entry
-      editingId = null;
-      values = {};
+    if (!confirmDiscard()) return;
+    values = {};
+    if (isMine) {
       loadIntoEditor(p);
+      toast("Loaded from library 📂");
     } else {
-      loadIntoEditor(p);
+      // built-ins open as a fresh draft; saving creates a new library entry
+      loadIntoEditor({ title: p.title, template: p.template });
+      toast("Template loaded — fill the variables ✏️");
     }
-    toast(isMine ? "Loaded from library 📂" : "Template loaded — fill the variables ✏️");
   });
 
   return li;
@@ -472,7 +484,7 @@ function exportLibrary() {
   a.download = "promptforge-library.json";
   a.href = URL.createObjectURL(blob);
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   toast("Library exported 📤");
 }
 
@@ -543,7 +555,7 @@ $("txt-btn").addEventListener("click", () => {
   a.download = `${safeTitle}.txt`;
   a.href = URL.createObjectURL(blob);
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   toast("Prompt exported as .txt ⬇");
 });
 
@@ -562,7 +574,7 @@ searchInput.addEventListener("input", () => {
 themeToggle.addEventListener("click", toggleTheme);
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  // Ctrl+Enter copies — deliberately works even while typing in the editor
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     copyPrompt();
