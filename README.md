@@ -1,29 +1,28 @@
 # 🤖 PromptForge
 
 <p align="center">
-  <img src="https://img.shields.io/badge/license-Brand%20Protected-red.svg" alt="License: PromptForge Brand License — no rebranding" />
+  <img src="https://img.shields.io/badge/license-A.R.J%20Proprietary-red.svg" alt="License: A.R.J Proprietary License" />
   <img src="https://img.shields.io/badge/dependencies-0-brightgreen.svg" alt="Zero dependencies" />
-  <img src="https://img.shields.io/badge/works%20offline-100%25-teal.svg" alt="Works offline" />
-  <img src="https://img.shields.io/badge/prs-welcome-orange.svg" alt="PRs welcome" />
+  <img src="https://img.shields.io/badge/works%20offline-after%20first%20load-gold.svg" alt="Works offline" />
 </p>
 
 **PromptForge** is an offline prompt-engineering workbench. Build reusable prompt templates with `{{variables}}`, fill them in seconds, preview live, and copy with one click. No account, no API key, no tracking — everything stays in your browser.
 
 **🔗 Live demo: [arj-codex.github.io/promptforge](https://arj-codex.github.io/promptforge)**
 
-## ✨ Features
+## Features
 
 - 📚 **Built-in starter templates** — code review, blog writing, emails, learning, AI-image prompts, translation
 - ✏️ **Variables** — write `{{anything}}` in your template and a form field appears instantly
 - ⚡ **Live preview** — see the final prompt update as you type, with filled vs. missing variables highlighted
-- 💾 **My Prompts library** — save, favorite, search, and manage your own prompt collection
-- 🕘 **Recent copies** — your last 12 copied prompts, restorable with one click
+- 💾 **My Prompts library** — save, favorite, tag, search, and manage your own prompt collection
+- 🕘 **Recent copies** — your last 12 copied prompts, restorable with one click and clearable at any time
 - 📊 **Live stats** — characters, words, and a rough token estimate before you paste into an AI chat
 - 📤 **Import / Export** — share your whole library as a JSON file, or export a single prompt as `.txt`
 - 💾 **Autosave** — your draft survives refreshes
-- 🔒 **100% offline** — works with no internet connection after the first load
+- 🔒 **Offline after first load** — installable PWA with a service-worker app shell; no account, API key, or tracking
 
-## 🚀 Getting Started
+## Getting Started
 
 No build step, no dependencies:
 
@@ -53,28 +52,34 @@ Or simply use the [live demo](https://arj-codex.github.io/promptforge).
 promptforge/
 ├── index.html   # Markup
 ├── style.css    # Workbench styling (dark & light themes)
-├── app.js       # Templates, variables engine, library, history
+├── core.js      # Tested validation, import, storage, and template logic
+├── app.js       # Browser UI, navigation, library, and history
+├── manifest.json
+├── sw.js        # Offline app-shell service worker
+├── icon.svg
+├── tests/       # Node regression and performance tests
+├── LICENSE
 └── README.md
 ```
 
 ## 🗺 Roadmap
 
-- 🏷 Tag editor with colored tag filters
+- 🏷 Colored tag filters
 - 🔤 Prompt "diff" compare view
-- 🧩 One-click AI chat deep links (ChatGPT, Gemini, Claude)
+- 🧩 Direct links for opening a prepared prompt in an AI chat service
 
 ## ™ Trademark & Branding
 
-**PromptForge™** and its logo are the exclusive brand of **ARJ-CODEX**.
-
-You may use the PromptForge name only to refer to this original project. You may **not**:
-
-- Rebrand or redistribute this project under any other name
-- Use the PromptForge name or logo for your own products, domains, or marketing
-- Present a modified version as an official PromptForge release
-
-Personal and internal use is free, and contributions to this repository are welcome — see the [License](LICENSE) for full terms.
+**PromptForge** is a FORGE application by **A.R.J**. The PromptForge name,
+FORGE branding, logo, and visual identity are reserved by A.R.J. No trademark
+or branding rights are granted.
 
 ## 📄 License
 
-Released under the **[PromptForge Brand License (FBL)](LICENSE)** — free to use, protected against rebranding.
+Copyright (c) A.R.J. All rights reserved.
+
+Released under the **[A.R.J Proprietary License](LICENSE)**. No use, copying,
+modification, distribution, sublicensing, or sale is permitted without prior
+written permission from A.R.J.
+
+The application icon is transparent outside its brand frame, with glossy black only inside the frame.
