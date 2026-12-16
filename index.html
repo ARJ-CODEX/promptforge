@@ -5,11 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="PromptForge — an offline prompt-engineering workbench. Build prompts with variables, keep a library, preview live, copy in one click. No account, no API key." />
   <meta name="theme-color" content="#0a0a0c" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
   <title>PromptForge — Prompt Engineering Workbench</title>
-  <link rel="icon" href="icon.svg" sizes="any" />
+  <link rel="icon" href="favicon.ico" sizes="16x16 24x24 32x32 48x48" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icon.svg" />
-  <link rel="apple-touch-icon" sizes="180x180" href="icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -37,6 +41,7 @@
         <a href="#library-panel" data-nav-target="library-panel">📚 Library</a>
         <a href="#preview-panel" data-nav-target="preview-panel">👁️ Preview &amp; history</a>
         <button id="menu-new-prompt" type="button">＋ New prompt</button>
+        <button id="menu-guide" type="button">📖 Complete guide</button>
         <button id="menu-back" type="button">← Back</button>
       </nav>
     </header>
@@ -51,7 +56,21 @@
         </div>
         <button class="btn btn-primary btn-block" id="new-prompt-btn" type="button">＋ New Prompt</button>
         <label class="visually-hidden" for="search-input">Search library</label>
-        <input type="search" id="search-input" class="search-input" placeholder="🔍 Search library…" />
+        <input type="search" id="search-input" class="search-input" placeholder="🔍 Search library… (Ctrl+K)" autocomplete="off" />
+        <div class="library-controls">
+          <label class="visually-hidden" for="sort-select">Sort my prompts</label>
+          <select id="sort-select" class="sort-select" aria-label="Sort my prompts">
+            <option value="favorites">Favorites first</option>
+            <option value="recent">Recently updated</option>
+            <option value="title">Title A–Z</option>
+          </select>
+          <button class="btn btn-ghost btn-tiny filter-toggle" id="favorites-toggle" type="button" aria-pressed="false">★ Favorites</button>
+        </div>
+        <p class="active-filter" id="active-filter" hidden>
+          Tag: <b id="active-filter-tag"></b>
+          <button class="btn btn-ghost btn-tiny" id="clear-filter-btn" type="button">Clear filter</button>
+        </p>
+        <p class="result-status" id="result-status" role="status" aria-live="polite"></p>
         <h3 class="panel-title">Built-in templates</h3>
         <ul class="library-list" id="builtin-list"></ul>
         <h3 class="panel-title">My prompts <span id="my-count" class="count-badge"></span></h3>
@@ -65,13 +84,23 @@
         </div>
         <label class="visually-hidden" for="prompt-title">Prompt title</label>
         <input type="text" id="prompt-title" class="title-input" placeholder="Untitled prompt" maxlength="80" />
-        <label class="field-label" for="prompt-tags">Tags <span class="hint">comma-separated</span></label>
-        <input type="text" id="prompt-tags" class="tags-input" placeholder="coding, writing, review" maxlength="240" />
-        <label class="field-label" for="template-text">Template <span class="hint">use <code>{{variables}}</code></span></label>
+        <div class="editor-meta-row">
+          <div class="icon-field">
+            <label class="field-label" for="prompt-icon">Icon</label>
+            <input type="text" id="prompt-icon" class="icon-input" maxlength="8" placeholder="⭐" aria-describedby="icon-hint" />
+            <span id="icon-hint" class="visually-hidden">One emoji or short symbol shown in the library</span>
+          </div>
+          <div class="tags-field">
+            <label class="field-label" for="prompt-tags">Tags <span class="hint">comma-separated</span></label>
+            <input type="text" id="prompt-tags" class="tags-input" placeholder="coding, writing, review" maxlength="240" />
+          </div>
+        </div>
+        <label class="field-label" for="template-text">Template <span class="hint">use <code>{{name}}</code>, <code>{{name:default}}</code>, or <code>{{name:a|b}}</code></span></label>
         <textarea id="template-text" class="template-textarea" rows="9" spellcheck="false" placeholder="Write your prompt template here…"></textarea>
         <div id="vars-form" class="vars-form" aria-label="Variables"></div>
         <div class="editor-actions">
           <button class="btn btn-ghost" id="save-btn" type="button">💾 Save</button>
+          <button class="btn btn-ghost" id="duplicate-btn" type="button">⧉ Duplicate</button>
           <button class="btn btn-ghost" id="txt-btn" type="button">⬇ .txt</button>
           <button class="btn btn-primary" id="copy-btn" type="button">📋 Copy</button>
         </div>
@@ -105,7 +134,10 @@
       </aside>
     </div>
 
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+      <span id="toast-text"></span>
+      <button class="toast-action" id="toast-action" type="button" hidden></button>
+    </div>
 
     <footer class="footer">
       <p>

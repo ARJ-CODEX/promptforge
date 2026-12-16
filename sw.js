@@ -1,14 +1,25 @@
 "use strict";
 
-const CACHE_NAME = "promptforge-v2";
+/* PromptForge offline app shell.
+   Every local file the page loads must be listed here, including guide.js
+   and every icon format, or the installed app breaks offline. Bump
+   CACHE_NAME whenever any shell file changes. */
+const CACHE_NAME = "promptforge-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./style.css",
   "./core.js",
   "./app.js",
+  "./guide.js",
   "./manifest.json",
-  "./icon.svg", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./favicon.ico",
+  "./icon.svg",
+  "./icon.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-maskable-512.png",
+  "./apple-touch-icon.png",
+  "./favicon.ico",
 ];
 
 self.addEventListener("install", (event) => {
@@ -31,9 +42,17 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function offlineResponse() {
+  return new Response("PromptForge is offline and this file is not cached yet.", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
+  if (request.headers.has("range")) return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
@@ -48,22 +67,24 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("./index.html"))
+        .catch(async () => (await caches.match("./index.html")) || offlineResponse())
     );
     return;
   }
 
+  // Stale-while-revalidate for shell assets: instant offline loads, fresh
+  // copies picked up in the background for the next visit.
   event.respondWith(
     caches.match(request).then((cached) => {
       const network = fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && response.type === "basic") {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || offlineResponse());
       return cached || network;
     })
   );

@@ -15,14 +15,15 @@
 
 ## Features
 
-- 📚 **Built-in starter templates** — code review, blog writing, emails, learning, AI-image prompts, translation
-- ✏️ **Variables** — write `{{anything}}` in your template and a form field appears instantly
+- 📚 **Built-in starter templates** — code review, debugging, blog writing, emails, learning, AI-image prompts, translation, summarizing
+- ✏️ **Variables** — write `{{anything}}` in your template and a form field appears instantly; `{{name:default}}` pre-fills a value and `{{name:a|b|c}}` becomes a dropdown
 - ⚡ **Live preview** — see the final prompt update as you type, with filled vs. missing variables highlighted
-- 💾 **My Prompts library** — save, favorite, tag, search, and manage your own prompt collection
-- 🕘 **Recent copies** — your last 12 copied prompts, restorable with one click and clearable at any time
+- 💾 **My Prompts library** — save, duplicate (with Undo on delete), favorite, tag, sort, and filter your own prompt collection; each prompt has an editable icon
+- 🔎 **Ranked multi-word search** — matches titles, tags, and template text, with favorites-only and tag-chip filters; large libraries render at most 100 matches at a time so typing stays smooth
+- 🕘 **Recent copies** — your last 12 copied prompts with tags and variable values, restorable with one click and clearable at any time
 - 📊 **Live stats** — characters, words, and a rough token estimate before you paste into an AI chat
-- 📤 **Import / Export** — share your whole library as a JSON file, or export a single prompt as `.txt`
-- 💾 **Autosave** — your draft survives refreshes
+- 📤 **Import / Export** — back up or share your whole library as a JSON file (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
+- 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined instead of overwritten, and storage failures are reported honestly
 - 🔒 **Offline after first load** — installable PWA with a service-worker app shell; no account, API key, or tracking
 
 ## Getting Started
@@ -43,6 +44,9 @@ Or simply use the [live demo](https://arj-codex.github.io/promptforge).
 | Key | Action |
 | --- | --- |
 | `Ctrl+Enter` | Copy the filled prompt |
+| `Ctrl+S` | Save the prompt |
+| `Ctrl+K` | Focus library search |
+| `Esc` | Close the menu or guide |
 
 ## 🛠 Tech Stack
 
@@ -55,19 +59,26 @@ Or simply use the [live demo](https://arj-codex.github.io/promptforge).
 promptforge/
 ├── index.html   # Markup
 ├── style.css    # Workbench styling (dark & light themes)
-├── core.js      # Tested validation, import, storage, and template logic
+├── core.js      # Tested validation, import, storage, search, and template logic
 ├── app.js       # Browser UI, navigation, library, and history
+├── guide.js     # Complete in-app user guide (generated from GUIDE.md)
+├── GUIDE.md     # Complete user guide
 ├── manifest.json
 ├── sw.js        # Offline app-shell service worker
-├── icon.svg
-├── tests/       # Node regression and performance tests
+├── icon.svg / icon-192.png / icon-512.png / icon-maskable-512.png
+├── apple-touch-icon.png / favicon.ico
+├── docs/        # Research notes and lessons learned
+├── tests/       # Node regression/performance tests + Chromium check script
 ├── LICENSE
 └── README.md
 ```
 
+## 📖 User Guide
+
+The complete guide is in [GUIDE.md](GUIDE.md) and inside the app (📖 Guide button or the ☰ menu).
+
 ## 🗺 Roadmap
 
-- 🏷 Colored tag filters
 - 🔤 Prompt "diff" compare view
 - 🧩 Direct links for opening a prepared prompt in an AI chat service
 

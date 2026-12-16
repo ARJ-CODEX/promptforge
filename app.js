@@ -10,24 +10,32 @@ const Core = window.PromptForgeCore;
 /* ---------- Built-in starter templates ---------- */
 const BUILT_INS = [
   { id: "bi-code-review", icon: "💻", title: "Code Reviewer", tags: ["coding"], template: "Act as a senior {{language}} developer.\nReview the following code and give me:\n1. Bugs and edge cases\n2. Performance issues\n3. Readability improvements\n4. Best-practice suggestions\n\nCode:\n```\n{{code}}\n```" },
-  { id: "bi-blog-post", icon: "✍️", title: "Blog Post Writer", tags: ["writing"], template: "You are an expert {{niche}} blogger.\nWrite a {{word_count}}-word blog post titled \"{{title}}\".\nStart with an engaging hook, use clear headings, and end with a strong conclusion.\nTone: {{tone}}. Audience: {{audience}}." },
-  { id: "bi-email", icon: "📧", title: "Email Composer", tags: ["writing"], template: "Write a professional {{email_type}} email to {{recipient}}.\nGoal: {{goal}}\nTone: {{tone}}\nKeep it under {{length}} words. End with a clear call to action." },
-  { id: "bi-explainer", icon: "🎓", title: "Concept Explainer", tags: ["learning"], template: "Explain {{concept}} to a {{audience}}.\nStart with a simple analogy, then go deeper with the key details.\nEnd with 3 quick review questions I can test myself with." },
-  { id: "bi-image-prompt", icon: "🖼️", title: "AI Image Prompt", tags: ["ai-art"], template: "Create a detailed image-generation prompt for: {{subject}}\nStyle: {{style}}\nInclude composition, lighting, color palette, and mood.\nReturn only the final prompt, ready to paste into an image AI tool." },
+  { id: "bi-blog-post", icon: "✍️", title: "Blog Post Writer", tags: ["writing"], template: "You are an expert {{niche}} blogger.\nWrite a {{word_count:800}}-word blog post titled \"{{title}}\".\nStart with an engaging hook, use clear headings, and end with a strong conclusion.\nTone: {{tone:clear|formal|playful|technical}}. Audience: {{audience}}." },
+  { id: "bi-email", icon: "📧", title: "Email Composer", tags: ["writing"], template: "Write a professional {{email_type:follow-up|introduction|apology|request}} email to {{recipient}}.\nGoal: {{goal}}\nTone: {{tone:polite}}. Keep it under {{length:150}} words. End with a clear call to action." },
+  { id: "bi-explainer", icon: "🎓", title: "Concept Explainer", tags: ["learning"], template: "Explain {{concept}} to a {{audience:beginner}}.\nStart with a simple analogy, then go deeper with the key details.\nEnd with 3 quick review questions I can test myself with." },
+  { id: "bi-image-prompt", icon: "🖼️", title: "AI Image Prompt", tags: ["ai-art"], template: "Create a detailed image-generation prompt for: {{subject}}\nStyle: {{style:photorealistic|illustration|cinematic|minimal}}\nInclude composition, lighting, color palette, and mood.\nReturn only the final prompt, ready to paste into an image AI tool." },
   { id: "bi-translator", icon: "🌍", title: "Translator & Polisher", tags: ["writing"], template: "Translate the following text into {{language}}, keeping the original tone and meaning.\nThen rewrite a second version with improved clarity and flow.\n\nText:\n{{text}}" },
+  { id: "bi-debug", icon: "🐛", title: "Bug Debugger", tags: ["coding"], template: "You are debugging a {{language}} program.\nError message:\n{{error}}\n\nRelevant code:\n```\n{{code}}\n```\n\nExplain the most likely root cause first, then give the smallest safe fix and a test that proves it." },
+  { id: "bi-summary", icon: "🧾", title: "Text Summarizer", tags: ["writing", "learning"], template: "Summarize the following text for a {{audience:busy reader}}.\nGive: 1) a one-sentence summary, 2) the {{points:5}} most important points, 3) any decisions or deadlines.\n\nText:\n{{text}}" },
 ];
 
 const MAX_HISTORY = Core.LIMITS.historyEntries;
-const MULTILINE_VARIABLE = /(code|text|content|description|details|notes|context|input|message|article|document)/i;
+const MULTILINE_VARIABLE = /(code|text|content|description|details|notes|context|input|message|article|document|error)/i;
 
 /* ---------- State ---------- */
 let library = [];
 let editingId = null;
-let values = {};
+let values = Object.create(null);
 let history = [];
 let searchQuery = "";
+let sortMode = "favorites";
+let favoritesOnly = false;
+let tagFilter = "";
 let dirty = false;
-const draft = { title: "", template: "", tags: [] };
+let persistFailed = false;
+let suppressDraftPersist = false;
+let internalHistoryDepth = 0;
+const draft = { title: "", template: "", tags: [], icon: "" };
 
 /* ---------- DOM handles ---------- */
 const $ = (id) => document.getElementById(id);
@@ -35,7 +43,13 @@ const builtinList = $("builtin-list");
 const myList = $("my-list");
 const myCount = $("my-count");
 const searchInput = $("search-input");
+const sortSelect = $("sort-select");
+const favoritesToggle = $("favorites-toggle");
+const activeFilter = $("active-filter");
+const activeFilterTag = $("active-filter-tag");
+const resultStatus = $("result-status");
 const titleInput = $("prompt-title");
+const iconInput = $("prompt-icon");
 const tagsInput = $("prompt-tags");
 const templateText = $("template-text");
 const varsForm = $("vars-form");
@@ -48,24 +62,54 @@ const historyEmpty = $("history-empty");
 const themeToggle = $("theme-toggle");
 const themeIcon = $("theme-icon");
 const toastEl = $("toast");
+const toastText = $("toast-text");
+const toastAction = $("toast-action");
 const menuToggle = $("menu-toggle");
 const appMenu = $("app-menu");
 
+/* ---------- Toast (with optional one-shot action such as Undo) ---------- */
 let toastTimer = null;
-let storageWarningShown = false;
-function toast(msg) {
-  toastEl.textContent = msg;
-  toastEl.classList.add("show");
+let toastActionHandler = null;
+function hideToast() {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+  toastTimer = null;
+  toastActionHandler = null;
+  toastEl.classList.remove("show");
+  toastEl.hidden = true;
+  toastAction.hidden = true;
 }
-
-const storage = Core.createSafeStorage(window.localStorage, () => {
-  if (!storageWarningShown) {
-    storageWarningShown = true;
-    toast("Local storage is unavailable or full. Export your library to keep a backup ⚠️");
-  }
+function toast(msg, action) {
+  toastText.textContent = msg;
+  toastActionHandler = action && typeof action.handler === "function" ? action.handler : null;
+  toastAction.hidden = !toastActionHandler;
+  if (toastActionHandler) toastAction.textContent = action.label || "Undo";
+  toastEl.hidden = false;
+  // Force a frame so the entrance transition runs from the hidden state.
+  requestAnimationFrame(() => toastEl.classList.add("show"));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, toastActionHandler ? 8000 : 2800);
+}
+toastAction.addEventListener("click", () => {
+  const handler = toastActionHandler;
+  hideToast();
+  if (handler) handler();
 });
+
+/* ---------- Storage ---------- */
+let storageWarningShown = false;
+const storage = Core.createSafeStorage(
+  window.localStorage,
+  () => {
+    if (!storageWarningShown) {
+      storageWarningShown = true;
+      toast("Local storage is unavailable or full. Export your library to keep a backup ⚠️");
+    }
+  },
+  () => {
+    // A later success re-arms the warning so new failures are not silent.
+    storageWarningShown = false;
+  }
+);
 
 function uid() {
   if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
@@ -91,6 +135,7 @@ function snapshotEditor() {
     title: draft.title,
     template: draft.template,
     tags: [...draft.tags],
+    icon: draft.icon,
     values: { ...values },
     dirty,
   };
@@ -99,6 +144,7 @@ function snapshotEditor() {
 function pushEditorHistory() {
   try {
     window.history.pushState({ promptForgeEditor: snapshotEditor() }, "", "#editor-panel");
+    internalHistoryDepth += 1;
   } catch {
     // History integration is progressive enhancement (for example, file://).
   }
@@ -107,7 +153,8 @@ function pushEditorHistory() {
 function focusPanel(id) {
   const panel = $(id);
   if (!panel) return;
-  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   panel.focus({ preventScroll: true });
 }
 
@@ -124,7 +171,9 @@ function setMenuOpen(open, returnFocus) {
 }
 
 function goBack() {
-  if (window.history.length > 1) window.history.back();
+  // Only step back through entries this app pushed; never leave the app
+  // for whatever page happened to precede it in the browser history.
+  if (internalHistoryDepth > 0) window.history.back();
   else focusPanel("library-panel");
 }
 
@@ -145,21 +194,28 @@ function confirmDiscard() {
 }
 
 function persistDraft() {
-  saveJSON("promptforge.draft", {
+  if (suppressDraftPersist) return true;
+  const ok = saveJSON("promptforge.draft", {
     editingId,
     title: draft.title,
     template: draft.template,
     tags: draft.tags,
+    icon: draft.icon,
     values,
     dirty,
   });
+  persistFailed = !ok;
+  return ok;
 }
 
 let previewFrame = 0;
 let persistTimer = 0;
 function schedulePersistDraft() {
   clearTimeout(persistTimer);
-  persistTimer = setTimeout(persistDraft, 180);
+  persistTimer = setTimeout(() => {
+    persistTimer = 0;
+    persistDraft();
+  }, 180);
 }
 
 function schedulePreview() {
@@ -176,8 +232,10 @@ function loadIntoEditor(prompt, options) {
   draft.title = prompt.title || "";
   draft.template = prompt.template || "";
   draft.tags = Core.sanitizeTags(prompt.tags);
-  if (opts.values) values = Core.sanitizeValues(opts.values);
+  draft.icon = typeof prompt.icon === "string" ? prompt.icon : "";
+  values = Core.sanitizeValues(opts.values || {});
   titleInput.value = draft.title;
+  iconInput.value = draft.icon;
   tagsInput.value = Core.formatTags(draft.tags);
   templateText.value = draft.template;
   dirty = Boolean(opts.dirty);
@@ -188,9 +246,11 @@ function loadIntoEditor(prompt, options) {
 }
 
 function onEditorInput() {
+  suppressDraftPersist = false;
   draft.title = titleInput.value;
   draft.template = templateText.value;
   draft.tags = Core.parseTags(tagsInput.value);
+  draft.icon = iconInput.value.trim();
   dirty = true;
   renderVars();
   schedulePreview();
@@ -198,18 +258,18 @@ function onEditorInput() {
 }
 
 function renderVars() {
-  const vars = Core.detectVariables(draft.template);
+  const variables = Core.parseVariables(draft.template);
   const existing = new Map(
     [...varsForm.querySelectorAll("[data-variable]")].map((field) => [field.dataset.variable, field])
   );
-  const wanted = new Set(vars);
+  const wanted = new Set(variables.map((variable) => variable.name));
 
   for (const [name, field] of existing) {
     if (!wanted.has(name)) field.remove();
   }
 
   let empty = varsForm.querySelector(".vars-empty");
-  if (!vars.length) {
+  if (!variables.length) {
     if (!empty) {
       empty = document.createElement("p");
       empty.className = "vars-empty";
@@ -220,21 +280,37 @@ function renderVars() {
   }
   if (empty) empty.remove();
 
-  vars.forEach((name, index) => {
+  variables.forEach((variable, index) => {
+    const { name } = variable;
+    const kind = variable.choices.length ? "select" : MULTILINE_VARIABLE.test(name) ? "textarea" : "input";
     let field = existing.get(name);
+    // Rebuild only when the field kind changes (for example the user just
+    // turned {{tone}} into {{tone:a|b}} while typing the template).
+    if (field && field.dataset.kind !== kind) {
+      field.remove();
+      field = null;
+    }
     if (!field) {
       field = document.createElement("div");
       field.className = "var-field";
       field.dataset.variable = name;
+      field.dataset.kind = kind;
 
       const label = document.createElement("label");
       label.textContent = `{{${name}}}`;
 
-      const input = document.createElement(MULTILINE_VARIABLE.test(name) ? "textarea" : "input");
-      if (input.tagName === "TEXTAREA") input.rows = 3;
-      else input.type = "text";
-      input.placeholder = `Value for ${name}`;
+      const input = document.createElement(kind);
+      if (kind === "textarea") input.rows = 3;
+      else if (kind === "input") input.type = "text";
       input.addEventListener("input", () => {
+        suppressDraftPersist = false;
+        values[name] = input.value;
+        dirty = true;
+        schedulePreview();
+        schedulePersistDraft();
+      });
+      input.addEventListener("change", () => {
+        suppressDraftPersist = false;
         values[name] = input.value;
         dirty = true;
         schedulePreview();
@@ -245,35 +321,73 @@ function renderVars() {
     }
 
     const label = field.querySelector("label");
-    const input = field.querySelector("input, textarea");
+    const input = field.querySelector("input, textarea, select");
     const id = `var-${index}`;
     label.htmlFor = id;
     input.id = id;
-    if (document.activeElement !== input && input.value !== (values[name] ?? "")) {
-      input.value = values[name] ?? "";
+
+    if (kind === "select") {
+      const signature = variable.choices.join("\u0000");
+      if (input.dataset.signature !== signature) {
+        input.dataset.signature = signature;
+        input.innerHTML = "";
+        for (const choice of variable.choices) {
+          const option = document.createElement("option");
+          option.value = choice;
+          option.textContent = choice;
+          input.appendChild(option);
+        }
+      }
+      const current = values[name] ?? "";
+      input.value = variable.choices.includes(current) ? current : variable.choices[0];
+    } else {
+      input.placeholder = variable.defaultValue
+        ? `Default: ${variable.defaultValue}`
+        : `Value for ${name}`;
+      if (document.activeElement !== input && input.value !== (values[name] ?? "")) {
+        input.value = values[name] ?? "";
+      }
     }
+
     const currentAtIndex = varsForm.children[index];
     if (currentAtIndex !== field) varsForm.insertBefore(field, currentAtIndex || null);
   });
 }
 
 function renderPreview() {
-  const escaped = Core.escapeHtml(draft.template || "");
-  const html = escaped.replace(Core.VAR_RE, (whole, rawName) => {
-    const value = values[rawName.trim()] ?? "";
-    if (!String(value).trim()) return `<span class="empty">${Core.escapeHtml(whole)}</span>`;
-    return `<span class="filled">${Core.escapeHtml(value)}</span>`;
-  });
-  previewBox.innerHTML = html.replace(/\n/g, "<br>");
+  if (!draft.template) {
+    previewBox.innerHTML = "";
+    const placeholder = document.createElement("span");
+    placeholder.className = "preview-placeholder";
+    placeholder.textContent = "Your filled prompt will appear here as you type.";
+    previewBox.appendChild(placeholder);
+  } else {
+    const specs = new Map(Core.parseVariables(draft.template).map((v) => [v.name, v]));
+    const escaped = Core.escapeHtml(draft.template);
+    // The preview box uses white-space: pre-wrap, so newlines must stay as
+    // text; adding <br> as well would double every line break.
+    previewBox.innerHTML = escaped.replace(Core.VAR_RE, (whole, rawName) => {
+      const variable = specs.get(rawName.trim());
+      const value = values[rawName.trim()] ?? "";
+      const shown = String(value).trim() && (!variable || !variable.choices.length || variable.choices.includes(value))
+        ? value
+        : variable
+          ? variable.choices[0] || variable.defaultValue
+          : "";
+      if (!String(shown).trim()) return `<span class="empty">${Core.escapeHtml(whole)}</span>`;
+      return `<span class="filled">${Core.escapeHtml(shown)}</span>`;
+    });
+  }
 
-  const finalText = Core.fillTemplate(draft.template, values);
-  statChars.textContent = finalText.length;
-  statWords.textContent = finalText.trim() ? finalText.trim().split(/\s+/).length : 0;
-  statTokens.textContent = `~${Math.ceil(finalText.length / 4)}`;
+  const stats = Core.textStats(Core.fillTemplate(draft.template, values));
+  statChars.textContent = stats.chars.toLocaleString("en-US");
+  statWords.textContent = stats.words.toLocaleString("en-US");
+  statTokens.textContent = `~${stats.tokens.toLocaleString("en-US")}`;
 }
 
 /* ---------- Copy & history ---------- */
 function fallbackCopy(text) {
+  const previouslyFocused = document.activeElement;
   const ta = document.createElement("textarea");
   ta.value = text;
   ta.setAttribute("readonly", "");
@@ -288,12 +402,25 @@ function fallbackCopy(text) {
     ok = false;
   }
   ta.remove();
+  if (previouslyFocused && typeof previouslyFocused.focus === "function") previouslyFocused.focus();
   return ok;
 }
 
+function currentVariableValues() {
+  const picked = Object.create(null);
+  for (const variable of Core.parseVariables(draft.template)) {
+    if (typeof values[variable.name] === "string" && values[variable.name]) {
+      picked[variable.name] = values[variable.name];
+    }
+  }
+  return picked;
+}
+
 async function copyPrompt() {
-  const text = Core.fillTemplate(draft.template, values).trim();
-  if (!text) {
+  // Copy the exact filled text: leading/trailing whitespace and indentation
+  // can be intentional in code and structured prompts.
+  const text = Core.fillTemplate(draft.template, values);
+  if (!text.trim()) {
     toast("Nothing to copy — write a template first ✏️");
     return;
   }
@@ -315,7 +442,10 @@ async function copyPrompt() {
   history.unshift({
     title: draft.title || "Untitled",
     template: draft.template,
-    values: { ...values },
+    tags: [...draft.tags],
+    icon: draft.icon || "⭐",
+    editingId,
+    values: currentVariableValues(),
     at: Date.now(),
   });
   history = Core.validateHistory(history).slice(0, MAX_HISTORY);
@@ -352,8 +482,17 @@ function renderHistory() {
     open.addEventListener("click", () => {
       if (!confirmDiscard()) return;
       pushEditorHistory();
-      values = { ...item.values };
-      loadIntoEditor({ title: item.title, template: item.template, tags: [] }, { values });
+      const stillSaved = item.editingId && library.some((prompt) => prompt.id === item.editingId);
+      loadIntoEditor(
+        {
+          id: stillSaved ? item.editingId : null,
+          title: item.title,
+          template: item.template,
+          tags: item.tags,
+          icon: item.icon,
+        },
+        { keepId: Boolean(stillSaved), values: item.values }
+      );
       focusPanel("editor-panel");
       toast("Restored from history ↩️");
     });
@@ -365,21 +504,32 @@ function renderHistory() {
 
 /* ---------- Library ---------- */
 function saveToLibrary() {
-  const template = draft.template.trim();
-  if (!template) {
-    toast("Write a template first ✏️");
+  draft.tags = Core.parseTags(tagsInput.value);
+  draft.icon = iconInput.value.trim();
+  const check = Core.validatePromptInput({ title: draft.title, template: draft.template });
+  if (!check.ok) {
+    toast(`${check.error} ⚠️`);
     return;
   }
 
-  draft.tags = Core.parseTags(tagsInput.value);
   const existing = library.find((prompt) => prompt.id === editingId);
+  if (!existing && library.length >= Core.LIMITS.libraryEntries) {
+    toast(`Library is full (maximum ${Core.LIMITS.libraryEntries.toLocaleString("en-US")} prompts). Export a backup and delete some prompts ⚠️`);
+    return;
+  }
+
+  const now = Date.now();
   const entry = {
     id: existing ? existing.id : uid(),
-    icon: existing ? existing.icon : "⭐",
-    title: draft.title.trim().slice(0, Core.LIMITS.titleChars) || "Untitled prompt",
+    icon: draft.icon || (existing ? existing.icon : "⭐"),
+    title: Core.sliceChars(draft.title.trim(), Core.LIMITS.titleChars) || "Untitled prompt",
     tags: draft.tags,
     favorite: existing ? existing.favorite : false,
-    template,
+    // Preserve the template exactly as written; trimming here would make
+    // the saved copy differ silently from what the editor still shows.
+    template: draft.template,
+    createdAt: existing ? existing.createdAt || now : now,
+    updatedAt: now,
   };
 
   const nextLibrary = existing
@@ -399,6 +549,57 @@ function saveToLibrary() {
   toast(existing ? "Prompt updated ✓" : "Saved to library 💾");
 }
 
+function duplicateCurrent() {
+  const check = Core.validatePromptInput({ title: draft.title, template: draft.template });
+  if (!check.ok) {
+    toast(`${check.error} ⚠️`);
+    return;
+  }
+  if (library.length >= Core.LIMITS.libraryEntries) {
+    toast("Library is full — export a backup and delete some prompts ⚠️");
+    return;
+  }
+  const source = {
+    title: draft.title.trim() || "Untitled prompt",
+    template: draft.template,
+    tags: Core.parseTags(tagsInput.value),
+    icon: iconInput.value.trim() || "⭐",
+    favorite: false,
+  };
+  const copy = Core.duplicatePrompt(source, uid, Date.now());
+  if (!copy) {
+    toast("Duplicate could not be created ⚠️");
+    return;
+  }
+  const nextLibrary = [copy, ...library];
+  if (!saveJSON("promptforge.library", nextLibrary)) {
+    toast("Duplicate could not be saved ⚠️");
+    return;
+  }
+  library = nextLibrary;
+  renderLibrary();
+  toast(`Duplicated as “${copy.title}” ⧉`);
+}
+
+function duplicatePromptById(id) {
+  const prompt = library.find((item) => item.id === id);
+  if (!prompt) return;
+  if (library.length >= Core.LIMITS.libraryEntries) {
+    toast("Library is full — export a backup and delete some prompts ⚠️");
+    return;
+  }
+  const copy = Core.duplicatePrompt(prompt, uid, Date.now());
+  if (!copy) return;
+  const nextLibrary = [copy, ...library];
+  if (!saveJSON("promptforge.library", nextLibrary)) {
+    toast("Duplicate could not be saved ⚠️");
+    return;
+  }
+  library = nextLibrary;
+  renderLibrary({ focusId: copy.id, focusKind: "open" });
+  toast(`Duplicated as “${copy.title}” ⧉`);
+}
+
 function toggleFavorite(id) {
   const nextLibrary = library.map((prompt) =>
     prompt.id === id ? { ...prompt, favorite: !prompt.favorite } : prompt
@@ -408,11 +609,13 @@ function toggleFavorite(id) {
     return;
   }
   library = nextLibrary;
-  renderLibrary();
+  // Rebuilding the list would drop keyboard focus to <body>; restore it.
+  renderLibrary({ focusId: id, focusKind: "fav" });
 }
 
 function deletePrompt(id) {
-  const prompt = library.find((item) => item.id === id);
+  const index = library.findIndex((item) => item.id === id);
+  const prompt = library[index];
   if (!prompt || !confirm(`Delete “${prompt.title}” from your library?`)) return;
   const nextLibrary = library.filter((item) => item.id !== id);
   if (!saveJSON("promptforge.library", nextLibrary)) {
@@ -423,26 +626,28 @@ function deletePrompt(id) {
   if (editingId === id) editingId = null;
   renderLibrary();
   persistDraft();
-  toast("Deleted 🗑️");
+  toast(`Deleted “${prompt.title}” 🗑️`, {
+    label: "Undo",
+    handler: () => {
+      const restored = [...library];
+      restored.splice(Math.min(index, restored.length), 0, prompt);
+      if (!saveJSON("promptforge.library", restored)) {
+        toast("Undo could not be saved ⚠️");
+        return;
+      }
+      library = restored;
+      renderLibrary({ focusId: prompt.id, focusKind: "open" });
+      toast("Delete undone ✓");
+    },
+  });
 }
 
 function newPrompt() {
   if (!confirmDiscard()) return;
   pushEditorHistory();
-  values = {};
-  loadIntoEditor({ title: "", template: "", tags: [] }, { values });
+  loadIntoEditor({ title: "", template: "", tags: [], icon: "" }, { values: {} });
   focusPanel("editor-panel");
   titleInput.focus();
-}
-
-function matchesSearch(prompt) {
-  if (!searchQuery) return true;
-  const query = searchQuery.toLowerCase();
-  return (
-    prompt.title.toLowerCase().includes(query) ||
-    prompt.template.toLowerCase().includes(query) ||
-    Core.sanitizeTags(prompt.tags).some((tag) => tag.toLowerCase().includes(query))
-  );
 }
 
 function makeListItem(prompt, isMine) {
@@ -452,6 +657,8 @@ function makeListItem(prompt, isMine) {
   const open = document.createElement("button");
   open.type = "button";
   open.className = "lib-open";
+  open.dataset.focusKind = "open";
+  open.dataset.promptId = prompt.id;
   open.setAttribute("aria-label", `Open ${prompt.title} in editor`);
   if (prompt.id === editingId) open.setAttribute("aria-current", "true");
 
@@ -473,8 +680,13 @@ function makeListItem(prompt, isMine) {
     tagLine.className = "lib-tags";
     for (const tag of tags) {
       const chip = document.createElement("span");
-      chip.className = "tag-chip";
+      chip.className = "tag-chip" + (tagFilter && tag.toLowerCase() === tagFilter.toLowerCase() ? " tag-chip-active" : "");
       chip.textContent = tag;
+      chip.title = `Filter by tag “${tag}”`;
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        setTagFilter(tagFilter.toLowerCase() === tag.toLowerCase() ? "" : tag);
+      });
       tagLine.appendChild(chip);
     }
     text.appendChild(tagLine);
@@ -484,14 +696,13 @@ function makeListItem(prompt, isMine) {
   open.addEventListener("click", () => {
     if (!confirmDiscard()) return;
     pushEditorHistory();
-    values = {};
     if (isMine) {
-      loadIntoEditor(prompt, { keepId: true, values });
+      loadIntoEditor(prompt, { keepId: true, values: {} });
       toast("Loaded from library 📂");
     } else {
       loadIntoEditor(
-        { title: prompt.title, template: prompt.template, tags: prompt.tags },
-        { values }
+        { title: prompt.title, template: prompt.template, tags: prompt.tags, icon: prompt.icon },
+        { values: {} }
       );
       toast("Template loaded — fill the variables ✏️");
     }
@@ -503,46 +714,99 @@ function makeListItem(prompt, isMine) {
     const fav = document.createElement("button");
     fav.type = "button";
     fav.className = "lib-fav" + (prompt.favorite ? " faved" : "");
+    fav.dataset.focusKind = "fav";
+    fav.dataset.promptId = prompt.id;
     fav.textContent = prompt.favorite ? "★" : "☆";
     fav.title = prompt.favorite ? "Remove from favorites" : "Add to favorites";
     fav.setAttribute("aria-label", `${prompt.favorite ? "Remove" : "Add"} ${prompt.title} ${prompt.favorite ? "from" : "to"} favorites`);
     fav.setAttribute("aria-pressed", String(Boolean(prompt.favorite)));
     fav.addEventListener("click", () => toggleFavorite(prompt.id));
 
+    const dup = document.createElement("button");
+    dup.type = "button";
+    dup.className = "lib-dup";
+    dup.dataset.focusKind = "dup";
+    dup.dataset.promptId = prompt.id;
+    dup.textContent = "⧉";
+    dup.title = "Duplicate prompt";
+    dup.setAttribute("aria-label", `Duplicate ${prompt.title}`);
+    dup.addEventListener("click", () => duplicatePromptById(prompt.id));
+
     const del = document.createElement("button");
     del.type = "button";
     del.className = "lib-delete";
+    del.dataset.focusKind = "delete";
+    del.dataset.promptId = prompt.id;
     del.textContent = "✕";
     del.title = "Delete prompt";
     del.setAttribute("aria-label", `Delete ${prompt.title}`);
     del.addEventListener("click", () => deletePrompt(prompt.id));
 
-    li.append(fav, del);
+    li.append(fav, dup, del);
   }
 
   return li;
 }
 
-function renderLibrary() {
-  const sorted = [...library].sort((a, b) => Number(b.favorite) - Number(a.favorite));
+function setTagFilter(tag) {
+  tagFilter = tag || "";
+  activeFilter.hidden = !tagFilter;
+  activeFilterTag.textContent = tagFilter;
+  renderLibrary();
+  if (tagFilter) toast(`Filtering by tag “${tagFilter}”`);
+}
+
+function renderLibrary(options) {
+  const opts = options || {};
+  const cap = Core.LIMITS.renderEntries;
+
+  const builtins = favoritesOnly
+    ? []
+    : Core.searchPrompts(BUILT_INS, searchQuery, { tag: tagFilter });
+  const mineAll = Core.sortPrompts(
+    Core.searchPrompts(library, searchQuery, { favoritesOnly, tag: tagFilter }),
+    sortMode
+  );
+  // Rendering thousands of rows (each with buttons and animation) makes
+  // search typing jank; show the best matches and say how to narrow down.
+  const mine = mineAll.slice(0, cap);
+
   builtinList.innerHTML = "";
   myList.innerHTML = "";
+  const builtinFragment = document.createDocumentFragment();
+  for (const prompt of builtins.slice(0, cap)) builtinFragment.appendChild(makeListItem(prompt, false));
+  builtinList.appendChild(builtinFragment);
 
-  for (const prompt of BUILT_INS.filter(matchesSearch)) {
-    builtinList.appendChild(makeListItem(prompt, false));
-  }
+  const myFragment = document.createDocumentFragment();
+  for (const prompt of mine) myFragment.appendChild(makeListItem(prompt, true));
+  myList.appendChild(myFragment);
 
-  const mine = sorted.filter(matchesSearch);
-  for (const prompt of mine) myList.appendChild(makeListItem(prompt, true));
   myCount.textContent = library.length ? String(library.length) : "";
 
   if (!mine.length) {
     const empty = document.createElement("li");
     empty.className = "vars-empty";
-    empty.textContent = searchQuery
+    empty.textContent = searchQuery || tagFilter || favoritesOnly
       ? "No matches in your prompts."
       : "Save your first prompt and it will appear here.";
     myList.appendChild(empty);
+  } else if (mineAll.length > mine.length) {
+    const note = document.createElement("li");
+    note.className = "vars-empty render-note";
+    note.textContent = `Showing ${mine.length} of ${mineAll.length} matches — refine your search to see the rest.`;
+    myList.appendChild(note);
+  }
+
+  const filtering = Boolean(searchQuery || tagFilter || favoritesOnly);
+  resultStatus.textContent = filtering
+    ? `${mineAll.length} of your prompts match${favoritesOnly ? " (favorites only)" : ""}${tagFilter ? ` with tag “${tagFilter}”` : ""}.`
+    : "";
+
+  if (opts.focusId) {
+    const target = myList.querySelector(
+      `[data-prompt-id="${CSS.escape(opts.focusId)}"][data-focus-kind="${opts.focusKind || "open"}"]`
+    );
+    if (target) target.focus();
   }
 }
 
@@ -559,6 +823,10 @@ function downloadBlob(blob, filename) {
 }
 
 function exportLibrary() {
+  if (!library.length) {
+    toast("Your library is empty — save a prompt first 📚");
+    return;
+  }
   downloadBlob(
     new Blob([JSON.stringify(library, null, 2)], { type: "application/json" }),
     "promptforge-library.json"
@@ -625,20 +893,31 @@ function clearHistory() {
 
 function deleteAllData() {
   if (!confirm("Delete your library, draft, recent-copy history, and theme from this browser? This cannot be undone.")) return;
+  // Cancel pending timers first so a debounced draft save cannot recreate
+  // data after deletion, and suppress draft persistence until new input.
+  clearTimeout(persistTimer);
+  persistTimer = 0;
+  suppressDraftPersist = true;
   const keys = [
     "promptforge.library",
     "promptforge.history",
     "promptforge.draft",
     "promptforge.theme",
+    "promptforge.library.corrupt-backup",
+    "promptforge.history.corrupt-backup",
+    "promptforge.draft.corrupt-backup",
   ];
   const results = keys.map((key) => storage.remove(key));
   library = [];
   history = [];
-  values = {};
   searchQuery = "";
   searchInput.value = "";
-  loadIntoEditor({ title: "", template: "", tags: [] }, { values });
-  storage.remove("promptforge.draft");
+  tagFilter = "";
+  activeFilter.hidden = true;
+  favoritesOnly = false;
+  favoritesToggle.setAttribute("aria-pressed", "false");
+  favoritesToggle.classList.remove("filter-on");
+  loadIntoEditor({ title: "", template: "", tags: [], icon: "" }, { values: {} });
   applyTheme("dark", false);
   renderLibrary();
   renderHistory();
@@ -659,18 +938,32 @@ function toggleTheme() {
 
 /* ---------- Events ---------- */
 titleInput.addEventListener("input", onEditorInput);
+iconInput.addEventListener("input", onEditorInput);
 tagsInput.addEventListener("input", onEditorInput);
 templateText.addEventListener("input", onEditorInput);
 $("save-btn").addEventListener("click", saveToLibrary);
+$("duplicate-btn").addEventListener("click", duplicateCurrent);
 $("copy-btn").addEventListener("click", copyPrompt);
 $("new-prompt-btn").addEventListener("click", newPrompt);
 $("export-btn").addEventListener("click", exportLibrary);
 $("clear-history-btn").addEventListener("click", clearHistory);
 $("delete-data-btn").addEventListener("click", deleteAllData);
+$("clear-filter-btn").addEventListener("click", () => setTagFilter(""));
+
+sortSelect.addEventListener("change", () => {
+  sortMode = sortSelect.value;
+  renderLibrary();
+});
+favoritesToggle.addEventListener("click", () => {
+  favoritesOnly = !favoritesOnly;
+  favoritesToggle.setAttribute("aria-pressed", String(favoritesOnly));
+  favoritesToggle.classList.toggle("filter-on", favoritesOnly);
+  renderLibrary();
+});
 
 $("txt-btn").addEventListener("click", () => {
-  const text = Core.fillTemplate(draft.template, values).trim();
-  if (!text) {
+  const text = Core.fillTemplate(draft.template, values);
+  if (!text.trim()) {
     toast("Nothing to export ✏️");
     return;
   }
@@ -708,18 +1001,37 @@ $("menu-new-prompt").addEventListener("click", () => {
   setMenuOpen(false);
   newPrompt();
 });
+$("menu-guide").addEventListener("click", () => {
+  setMenuOpen(false);
+  const guideButton = document.querySelector(".arj-guide-button");
+  if (guideButton) guideButton.click();
+});
 appMenu.querySelectorAll("[data-nav-target]").forEach((link) => {
   link.addEventListener("click", (event) => {
     event.preventDefault();
     setMenuOpen(false);
     focusPanel(link.dataset.navTarget);
-    try { window.history.pushState({ promptForgePanel: link.dataset.navTarget }, "", `#${link.dataset.navTarget}`); } catch {}
+    try {
+      window.history.pushState({ promptForgePanel: link.dataset.navTarget }, "", `#${link.dataset.navTarget}`);
+      internalHistoryDepth += 1;
+    } catch { /* progressive enhancement */ }
   });
+});
+appMenu.addEventListener("focusout", (event) => {
+  if (!appMenu.hidden && !appMenu.contains(event.relatedTarget) && event.relatedTarget !== menuToggle) {
+    setMenuOpen(false);
+  }
 });
 document.querySelectorAll("[data-back-to]").forEach((button) => {
   button.addEventListener("click", () => focusPanel(button.dataset.backTo));
 });
 $("editor-back-btn").addEventListener("click", goBack);
+document.querySelector(".brand").addEventListener("click", (event) => {
+  // The brand is a home affordance, not a reload: reloading would discard
+  // focus and re-run boot for no benefit. Draft data is already persisted.
+  event.preventDefault();
+  focusPanel("editor-panel");
+});
 
 document.addEventListener("click", (event) => {
   if (!appMenu.hidden && !appMenu.contains(event.target) && !menuToggle.contains(event.target)) {
@@ -728,9 +1040,22 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.key === "Enter") {
     event.preventDefault();
     copyPrompt();
+    return;
+  }
+  if (mod && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    saveToLibrary();
+    return;
+  }
+  if (mod && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    focusPanel("library-panel");
+    searchInput.focus();
+    searchInput.select();
     return;
   }
   if (event.key === "Escape" && !appMenu.hidden) {
@@ -740,17 +1065,32 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("popstate", (event) => {
+  internalHistoryDepth = Math.max(0, internalHistoryDepth - 1);
   const state = event.state;
   if (state && state.promptForgeEditor) {
+    if (!confirmDiscard()) {
+      // The user chose to keep the current draft: restore the history
+      // entry we just left so Back remains available and consistent.
+      try {
+        window.history.pushState(state, "", "#editor-panel");
+        internalHistoryDepth += 1;
+      } catch { /* ignore */ }
+      return;
+    }
     const snapshot = Core.validateDraft(
       { ...state.promptForgeEditor, tags: state.promptForgeEditor.tags },
       library
     );
     if (snapshot) {
-      values = snapshot.values;
       loadIntoEditor(
-        { id: snapshot.editingId, title: snapshot.title, template: snapshot.template, tags: snapshot.tags },
-        { keepId: true, values, dirty: snapshot.dirty }
+        {
+          id: snapshot.editingId,
+          title: snapshot.title,
+          template: snapshot.template,
+          tags: snapshot.tags,
+          icon: snapshot.icon,
+        },
+        { keepId: true, values: snapshot.values, dirty: snapshot.dirty }
       );
       focusPanel("editor-panel");
       return;
@@ -759,7 +1099,21 @@ window.addEventListener("popstate", (event) => {
   if (state && state.promptForgePanel) focusPanel(state.promptForgePanel);
 });
 
-window.addEventListener("beforeunload", persistDraft);
+window.addEventListener("beforeunload", (event) => {
+  clearTimeout(persistTimer);
+  persistTimer = 0;
+  persistDraft();
+  // The draft is autosaved, so only warn when that save actually failed
+  // (for example storage quota) and closing would really lose work.
+  if (dirty && persistFailed && hasUnsavedWork()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") persistDraft();
+});
 
 /* ---------- Boot ---------- */
 function init() {
@@ -768,17 +1122,21 @@ function init() {
   const saved = Core.validateDraft(storage.load("promptforge.draft", null), library);
 
   if (saved) {
-    values = saved.values;
     loadIntoEditor(
-      { id: saved.editingId, title: saved.title, template: saved.template, tags: saved.tags },
-      { keepId: true, values, dirty: saved.dirty }
+      {
+        id: saved.editingId,
+        title: saved.title,
+        template: saved.template,
+        tags: saved.tags,
+        icon: saved.icon,
+      },
+      { keepId: true, values: saved.values, dirty: saved.dirty }
     );
   } else {
     const first = BUILT_INS[0];
-    values = {};
     loadIntoEditor(
-      { title: first.title, template: first.template, tags: first.tags },
-      { values }
+      { title: first.title, template: first.template, tags: first.tags, icon: first.icon },
+      { values: {} }
     );
   }
 
@@ -789,7 +1147,17 @@ function init() {
 
   if ("serviceWorker" in navigator && window.isSecureContext) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("sw.js").catch(() => {
+      navigator.serviceWorker.register("sw.js").then((registration) => {
+        registration.addEventListener("updatefound", () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "installed" && navigator.serviceWorker.controller) {
+              toast("A PromptForge update is ready — reload to use it 🔄");
+            }
+          });
+        });
+      }).catch(() => {
         // Offline support is progressive enhancement; the app remains usable.
       });
     });

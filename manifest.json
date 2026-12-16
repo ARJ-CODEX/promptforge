@@ -1,22 +1,27 @@
 {
   "background_color": "#0a0a0c",
-  "description": "An offline prompt-engineering workbench by A.R.J.",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "description": "An offline prompt-engineering workbench by A.R.J. Build reusable prompt templates with variables, keep a searchable library, preview live, and copy in one click.",
+  "dir": "ltr",
   "display": "standalone",
   "icons": [
     {
-      "src": "icon.svg",
+      "src": "icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icon.svg",
+      "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icon.svg",
+      "src": "icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -29,9 +34,38 @@
     }
   ],
   "id": "./",
+  "lang": "en",
   "name": "PromptForge",
   "scope": "./",
   "short_name": "PromptForge",
+  "shortcuts": [
+    {
+      "name": "New prompt",
+      "short_name": "New",
+      "description": "Open the editor to write a new prompt",
+      "url": "./#editor-panel",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Prompt library",
+      "short_name": "Library",
+      "description": "Open your saved prompt library",
+      "url": "./#library-panel",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
   "start_url": "./",
   "theme_color": "#0a0a0c"
 }

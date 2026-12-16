@@ -45,3 +45,14 @@ This note records reusable lessons from the PromptForge audit and repair pass fo
 - Keep the complete guide both in GitHub (`GUIDE.md`) and inside the app.
 - Give each app a distinct menu/animation character when needed so apps do not feel repetitive.
 - Record approved rules and lessons learned, then reuse them in later apps.
+
+## Deep bug-hunt pass lessons
+
+- Declared metadata must match real files: the manifest and head pointed PNG/Apple icons at an SVG, and the service-worker shell omitted `guide.js`. Static tests now cross-check manifest icons, head links, precache entries, and files on disk.
+- An always-visible empty toast and an empty count badge show why screenshots at real phone/desktop sizes matter; both were invisible in code review.
+- Rendering text twice (escaped HTML plus `<br>` over `pre-wrap`) doubled line breaks. Preview, copy, export, and storage must be byte-identical, including intentional whitespace.
+- Validation limits must be enforced at write time, not only at load time, or oversized data is saved successfully and then silently dropped on reload.
+- Hostile names are data too: `__proto__` as a variable name, emoji split by length caps, and corrupt JSON all need explicit handling and tests.
+- Deletion must cancel pending timers and suppress autosave, or debounced persistence resurrects deleted data.
+- Guide claims are features: the guide promised duplicate before the button existed. Generate the in-app guide from `GUIDE.md` so the two cannot drift, and test that they match.
+- Large libraries need a render cap plus ranked search; rebuilding thousands of animated rows per keystroke is the real performance bug, not the search itself.
