@@ -80,3 +80,13 @@ This note records reusable lessons from the PromptForge audit and repair pass fo
 - `content-visibility: auto` only helps when the intrinsic-size estimate matches real row height. Variable-height rows (tags, badges) turn the estimate into scrollbar jumps; with bounded render caps, removing it is the stable choice.
 - Preview/search hot paths must be measured at maximum data size (100k template, 5,000 prompts), not demo size: cap what the DOM lays out (with an honest truncation note while copy/export/stats stay exact), debounce typing-driven work, scan text in place instead of lowercasing copies, and never reparse the template for unrelated field keystrokes.
 - Exit motion is part of the same system as entrance: menu, modal/guide, compare panel, and toast each need a mirrored exit, with focus/ARIA updating immediately and only the visual hide waiting. Reduced motion must be one CSS block plus one JS query, or fragments drift and some surfaces keep moving.
+
+## MiniMax verification pass lessons
+
+- `cache.addAll()` is atomic: precaching optional icons together with the required shell means one 404 disables the entire service worker. Split required vs optional precache (`Promise.allSettled` for optional) and make navigation cache-first so offline reload never waits on the network.
+- "No overflow at 390px" proves nothing about 320px or 200% font size. Measure control bounding boxes (header actions, panel Back buttons, dialog Close) at 320/340/360px and large fonts, and use `em` breakpoints so browser font settings restack layouts. Unbroken user text (variable names) needs `overflow-wrap: anywhere` plus `min-width: 0` on every flex/grid ancestor.
+- Z-index is a feature: a toast under a modal backdrop is a silent failure. Transient feedback must render above dialogs.
+- Two tabs are two writers. Without a `storage`-event sync, the last tab to save silently clobbers the other's library and draft; conflicting drafts need an explicit user choice and a paused autosave, not last-writer-wins.
+- Quarantining corrupt data is only half the fix: the user must be told what was affected, and corruption must not be misreported as a full disk. Shape-invalid (valid JSON, wrong type) data needs the same treatment as unparseable JSON.
+- An estimate labeled as a count is a false claim. Token counts need an honest heuristic, an "est." label, and a stated limit (real counts depend on the model's tokenizer).
+- README text cannot set GitHub topics; label such lines as suggestions so documentation never claims repository state it does not control.

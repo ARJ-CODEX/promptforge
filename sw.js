@@ -1,11 +1,14 @@
 "use strict";
 
 /* PromptForge offline app shell.
-   Every local file the page loads must be listed here, including guide.js
-   and every icon format, or the installed app breaks offline. Bump
-   CACHE_NAME whenever any shell file changes. */
-const CACHE_NAME = "promptforge-v6";
-const APP_SHELL = [
+   Required shell files must precache or installation fails loudly in
+   testing; optional icons are cached best-effort one by one, so a single
+   missing/renamed icon can never veto the whole offline app (the old
+   single atomic add-all precache was all-or-nothing: one 404 meant no service
+   worker at all and offline never worked). Bump CACHE_NAME whenever any
+   shell file changes. */
+const CACHE_NAME = "promptforge-v7";
+const REQUIRED_SHELL = [
   "./",
   "./index.html",
   "./style.css",
@@ -13,6 +16,8 @@ const APP_SHELL = [
   "./app.js",
   "./guide.js",
   "./manifest.json",
+];
+const OPTIONAL_SHELL = [
   "./icon.svg",
   "./icon.png",
   "./icon-192.png",
@@ -22,12 +27,18 @@ const APP_SHELL = [
   "./favicon.ico",
 ];
 
+function precache(cache, url) {
+  // cache:"reload" bypasses a stale HTTP cache so a version bump really
+  // ships the new shell instead of re-caching the previous files.
+  return cache.add(new Request(url, { cache: "reload" }));
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.all(REQUIRED_SHELL.map((url) => precache(cache, url)));
+      await Promise.allSettled(OPTIONAL_SHELL.map((url) => precache(cache, url)));
+    }).then(() => self.skipWaiting())
   );
 });
 
@@ -49,6 +60,11 @@ function offlineResponse() {
   });
 }
 
+async function cachedIndex() {
+  return (await caches.match("./index.html", { ignoreSearch: true })) ||
+    (await caches.match("./", { ignoreSearch: true }));
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -58,16 +74,22 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
+    // Cache-first navigation: an offline reload must never wait on (or
+    // fail with) the network when the shell is already cached. A fresh
+    // copy is fetched in the background for the next visit; the app
+    // also toasts when a new service worker version is ready.
+    const network = fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+        }
+        return response;
+      })
+      .catch(() => null);
+    event.waitUntil(network);
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
-          }
-          return response;
-        })
-        .catch(async () => (await caches.match("./index.html")) || offlineResponse())
+      cachedIndex().then(async (cached) => cached || (await network) || offlineResponse())
     );
     return;
   }
@@ -75,7 +97,7 @@ self.addEventListener("fetch", (event) => {
   // Stale-while-revalidate for shell assets: instant offline loads, fresh
   // copies picked up in the background for the next visit.
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(request)
         .then((response) => {
           if (response.ok && response.type === "basic") {

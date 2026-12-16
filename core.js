@@ -631,11 +631,31 @@
     let words = 0;
     const wordPattern = /\S+/g;
     while (wordPattern.exec(value) !== null) words += 1;
-    return {
-      chars: value.length,
-      words,
-      tokens: Math.ceil(value.length / 4),
-    };
+    return { chars: value.length, words, tokens: estimateTokens(value) };
+  }
+
+  // Rough token estimate only: real counts depend on each model's
+  // tokenizer, which is far too large to ship offline. This heuristic
+  // tracks typical BPE behavior better than a flat chars/4: short
+  // words are usually one token, long words split roughly every four
+  // characters, digit runs split every three digits, CJK characters
+  // are about one token each, and punctuation/emoji count on their
+  // own. The UI always labels the result with "~" and "est.".
+  function estimateTokens(value) {
+    if (!value) return 0;
+    let tokens = 0;
+    const chunkPattern =
+      /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z\u00c0-\u024f]+|[0-9]+|[^\sA-Za-z0-9\u00c0-\u024f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/gu;
+    let match;
+    while ((match = chunkPattern.exec(value)) !== null) {
+      const chunk = match[0];
+      const first = chunk.codePointAt(0);
+      if (/^[0-9]+$/.test(chunk)) tokens += Math.ceil(chunk.length / 3);
+      else if (/^[A-Za-z\u00c0-\u024f]+$/.test(chunk)) tokens += Math.max(1, Math.round(chunk.length / 4));
+      else if (first > 0xffff) tokens += 2; // most emoji encode as 1-2 tokens
+      else tokens += 1;
+    }
+    return tokens;
   }
 
   function createSafeStorage(storage, onError, onSuccess) {

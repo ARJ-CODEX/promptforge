@@ -187,7 +187,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v6/);
+  assert.match(sw, /promptforge-v7/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -325,7 +325,7 @@ test("search over a large library stays fast and text stats are exact", () => {
     assert.equal(Core.searchPrompts(prompts, "coding searchable", { tag: "coding" }).length, 500);
   }
   assert.ok(performance.now() - start < 1500, "large-library search must stay smooth");
-  assert.deepEqual(Core.textStats("one two  three"), { chars: 14, words: 3, tokens: 4 });
+  assert.deepEqual(Core.textStats("one two  three"), { chars: 14, words: 3, tokens: 3 });
   assert.deepEqual(Core.textStats(""), { chars: 0, words: 0, tokens: 0 });
 });
 
@@ -627,7 +627,7 @@ test("search treats tokens literally and stays fast on large templates", () => {
     assert.deepEqual(Core.searchPrompts(large, "needle").map((p) => p.id), ["199"]);
   }
   assert.ok(performance.now() - start < 1500, "large-template search must stay smooth");
-  assert.deepEqual(Core.textStats("  one\n\ttwo   three  "), { chars: 20, words: 3, tokens: 5 });
+  assert.deepEqual(Core.textStats("  one\n\ttwo   three  "), { chars: 20, words: 3, tokens: 3 });
 });
 
 test("static contracts: motion system is limited, unified, and blur-free", async () => {
@@ -665,4 +665,51 @@ test("static contracts: motion system is limited, unified, and blur-free", async
   assert.match(app, /Core\.previewModel\(draft\.template, values, Core\.LIMITS\.previewChars\)/);
   assert.match(app, /searchTimer = setTimeout/);
   assert.match(guideMd, /preview display is truncated at 12,000 characters/);
+});
+
+test("token estimate is a labeled heuristic, not flat chars/4", async () => {
+  // Short English words ~1 token; CJK ~1 per character (chars/4 would
+  // claim 3 for this 11-character string); digit runs split by three.
+  assert.equal(Core.textStats("Hello world").tokens, 2);
+  assert.equal(Core.textStats("你好世界，这是一个测试").tokens, 11);
+  assert.equal(Core.textStats("1234567").tokens, 3);
+  assert.ok(Core.textStats("internationalization").tokens >= 4);
+  const [html, guideMd, readme] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../GUIDE.md", import.meta.url), "utf8"),
+    readFile(new URL("../README.md", import.meta.url), "utf8"),
+  ]);
+  assert.match(html, /tokens \(est\.\)/);
+  assert.match(guideMd, /real counts vary by AI model and tokenizer/);
+  assert.match(readme, /Suggested GitHub topics/);
+});
+
+test("static contracts: tolerant precache, overflow hardening, multi-tab, corrupt notice", async () => {
+  const [app, css, sw, guideJs] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../style.css", import.meta.url), "utf8"),
+    readFile(new URL("../sw.js", import.meta.url), "utf8"),
+    readFile(new URL("../guide.js", import.meta.url), "utf8"),
+  ]);
+  // Optional icons can never veto offline installation.
+  assert.match(sw, /REQUIRED_SHELL/);
+  assert.match(sw, /OPTIONAL_SHELL/);
+  assert.match(sw, /Promise\.allSettled\(OPTIONAL_SHELL/);
+  assert.doesNotMatch(sw, /cache\.addAll/);
+  assert.match(sw, /cachedIndex\(\)/);
+  // Narrow/large-font wrapping instead of off-screen controls.
+  assert.match(css, /\.header \{ flex-wrap: wrap; \}/);
+  assert.match(css, /\.panel-heading-row \{ flex-wrap: wrap; \}/);
+  assert.match(css, /\.var-field label \{ overflow-wrap: anywhere; \}/);
+  assert.match(css, /minmax\(min\(150px, 100%\), 1fr\)/);
+  assert.match(css, /@media \(max-width: 61\.25em\)/);
+  assert.match(css, /z-index: 10001;/); // toast above guide backdrop
+  assert.match(guideJs, /\.arj-guide-head\{display:flex;flex-wrap:wrap/);
+  // Multi-tab sync and explicit corrupt-data notice.
+  assert.match(app, /addEventListener\("storage"/);
+  assert.match(app, /externalDraftConflict/);
+  assert.match(app, /Load other tab draft/);
+  assert.match(app, /corruptDataKeys/);
+  assert.match(app, /quarantineInvalid\("promptforge\.library"/);
+  assert.match(app, /was corrupted or invalid/);
 });

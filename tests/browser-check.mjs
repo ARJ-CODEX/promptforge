@@ -646,6 +646,112 @@ check("no horizontal overflow (reduced motion, mobile)",
 await shot("mobile-reduced-motion.png");
 await send("Emulation.setEmulatedMedia", { media: "", features: [] });
 
+/* ---------- Narrow viewport, large font, long variable names ---------- */
+for (const width of [320, 360]) {
+  await setViewport(width, 800, true);
+  await send("Page.navigate", { url: URL_UNDER_TEST });
+  await waitFor(`!!document.getElementById("editor-panel") && !!document.querySelector(".arj-guide-button")`, `load at ${width}px`);
+  await sleep(700);
+  check(`no horizontal overflow at ${width}px`,
+    await evaluate(`document.documentElement.scrollWidth <= ${width} &&
+      document.getElementById("theme-toggle").getBoundingClientRect().right <= ${width} &&
+      document.getElementById("menu-toggle").getBoundingClientRect().right <= ${width} &&
+      document.querySelector(".arj-guide-button").getBoundingClientRect().right <= ${width}`),
+    await evaluate(`document.documentElement.scrollWidth + "/" + innerWidth`));
+  await evaluate(`document.getElementById("pro-panel").scrollIntoView()`);
+  await sleep(350);
+  check(`Pro panel Back button is on-screen at ${width}px`,
+    await evaluate(`(() => { const r = document.querySelector("#pro-panel .back-btn").getBoundingClientRect();
+      return r.left >= 0 && r.right <= ${width}; })()`));
+  if (width === 320) await shot("mobile-320x800.png");
+}
+await setViewport(320, 800, true);
+await sleep(300);
+await evaluate(`(() => {
+  const el = document.getElementById("template-text");
+  el.value = "Hi {{" + "verylongvariablename".repeat(6) + "}} and {{topic}}";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("editor-panel").scrollIntoView();
+})()`);
+await sleep(500);
+check("long variable name wraps without breaking the page at 320px",
+  await evaluate(`document.documentElement.scrollWidth <= 320 &&
+    document.querySelector(".var-field label").getBoundingClientRect().right <= 320`),
+  await evaluate(`document.documentElement.scrollWidth + "/" + innerWidth`));
+await shot("mobile-320-long-variable.png");
+await evaluate(`document.querySelector(".arj-guide-button").click()`);
+await sleep(400);
+check("guide Close is on-screen at 320px",
+  await evaluate(`(() => { const close = [...document.querySelectorAll(".arj-guide-head button")]
+      .find((b) => b.textContent.includes("Close"));
+    const r = close.getBoundingClientRect();
+    return r.left >= 0 && r.right <= 320; })()`));
+await shot("mobile-320-guide.png");
+await evaluate(`document.getElementById("save-btn").click()`);
+await sleep(400);
+check("toast renders above the open guide",
+  await evaluate(`(() => { const toast = document.getElementById("toast");
+    const r = toast.getBoundingClientRect();
+    return !toast.hidden && Number(getComputedStyle(toast).zIndex) > 9999 &&
+      r.left >= 0 && r.right <= 320; })()`));
+await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+await sleep(350);
+
+await setViewport(390, 844, true);
+await send("Page.navigate", { url: URL_UNDER_TEST });
+await waitFor(`!!document.getElementById("editor-panel")`, "large-font load");
+await sleep(700);
+await evaluate(`document.documentElement.style.fontSize = "200%"`);
+await sleep(500);
+check("no horizontal overflow at 200% font size (390px)",
+  await evaluate(`document.documentElement.scrollWidth <= 390 &&
+    document.getElementById("theme-toggle").getBoundingClientRect().right <= 390`),
+  await evaluate(`document.documentElement.scrollWidth + "/" + innerWidth`));
+await shot("mobile-390-large-font.png");
+await evaluate(`document.documentElement.style.fontSize = ""`);
+
+/* ---------- Corrupt data notice and multi-tab sync ---------- */
+await evaluate(`localStorage.setItem("promptforge.library", "{broken json")`);
+await send("Page.reload");
+await waitFor(`!!document.getElementById("editor-panel")`, "corrupt-data load");
+await sleep(900);
+check("corrupt library is quarantined and reported specifically",
+  await evaluate(`localStorage.getItem("promptforge.library.corrupt-backup") === "{broken json" &&
+    document.getElementById("toast-text").textContent.includes("corrupted or invalid")`),
+  await evaluate(`document.getElementById("toast-text").textContent`));
+await evaluate(`(() => {
+  const library = [{ id: "tab-1", icon: "⭐", title: "From Other Tab", tags: [],
+    favorite: false, template: "other tab {{x}}", createdAt: 1, updatedAt: 1, versions: [] }];
+  localStorage.setItem("promptforge.library", JSON.stringify(library));
+  window.dispatchEvent(new StorageEvent("storage", {
+    key: "promptforge.library", newValue: JSON.stringify(library),
+  }));
+})()`);
+await sleep(400);
+check("library saved in another tab appears without reload",
+  await evaluate(`document.getElementById("my-list").textContent.includes("From Other Tab")`));
+await evaluate(`(() => {
+  const el = document.getElementById("template-text");
+  el.value = "my unsaved work {{x}}";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  const draft = { editingId: null, title: "Other", template: "other tab draft {{y}}",
+    tags: [], icon: "", values: {}, dirty: true };
+  window.dispatchEvent(new StorageEvent("storage", {
+    key: "promptforge.draft", newValue: JSON.stringify(draft),
+  }));
+})()`);
+await sleep(400);
+check("conflicting draft from another tab warns instead of clobbering",
+  await evaluate(`document.getElementById("template-text").value === "my unsaved work {{x}}" &&
+    document.getElementById("toast-text").textContent.includes("Another tab saved a different draft") &&
+    !document.getElementById("toast-action").hidden`));
+await evaluate(`document.getElementById("toast-action").click()`);
+await sleep(400);
+check("toast action loads the other tab draft on request",
+  await evaluate(`document.getElementById("template-text").value === "other tab draft {{y}}"`));
+await evaluate(`localStorage.clear()`);
+
 /* ---------- Console and network cleanliness ---------- */
 const realConsoleErrors = consoleErrors.filter((e) => !/favicon/.test(e));
 check("no console/page errors", realConsoleErrors.length === 0,

@@ -522,7 +522,7 @@ body {
 .footer a:hover { color: var(--accent); }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 980px) {
+@media (max-width: 61.25em) {
   .workspace {
     grid-template-columns: 1fr;
   }
@@ -649,14 +649,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .delete-data-btn { margin-top: 10px; min-height: 44px; }
 .library-io { flex-wrap: wrap; }
 .library-io .btn, .history-heading .btn { min-height: 44px; }
-@media (max-width: 980px) {
+@media (max-width: 61.25em) {
   .workspace { display: flex; flex-direction: column; }
   .editor-panel { order: 1; }
   .preview-panel { order: 2; }
   .library-panel { order: 3; }
   .panel { width: 100%; }
 }
-@media (max-width: 560px) {
+@media (max-width: 35em) {
   body { padding: 14px 10px 28px; }
   .brand-name { font-size: 1.12rem; }
   .panel { padding: 14px; border-radius: 16px; }
@@ -743,7 +743,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .toast-action:hover { transform: translateY(-1px); background: #2a0a10; }
 .toast:has(.toast-action:not([hidden])) { pointer-events: auto; }
 
-@media (max-width: 560px) {
+@media (max-width: 35em) {
   .brand-name { font-size: 1rem; }
   .brand-icon { width: 32px; height: 32px; }
   .header-actions { gap: 6px; }
@@ -798,7 +798,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .diff-remove { background: var(--accent-soft); border-left-color: var(--accent); }
 .diff-same { color: var(--text-2); }
 .diff-note { color: var(--gold); font-family: var(--font-sans); font-weight: 700; }
-@media (max-width: 560px) {
+@media (max-width: 35em) {
   .version-item { align-items: stretch; flex-direction: column; }
   .version-actions { justify-content: stretch; }
   .version-actions .btn { flex: 1; }
@@ -816,7 +816,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .first-run strong { color: var(--gold); }
 /* On desktop every panel is visible at once, so per-panel Back buttons are
    clutter; they appear only in the stacked layout where they navigate. */
-@media (min-width: 981px) {
+@media (min-width: 61.3125em) {
   .panel .back-btn { display: none; }
 }
 /* No content-visibility on rows: row height varies (tags, version
@@ -887,11 +887,56 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .pro-license-result[data-kind="error"] { color: #ff8a92; }
 [data-theme="light"] .pro-license-result[data-kind="error"] { color: #a30410; }
 .pro-license-result[data-kind="info"] { color: var(--gold); }
-@media (max-width: 980px) { .pro-grid { grid-template-columns: 1fr; } }
-@media (max-width: 560px) {
+@media (max-width: 61.25em) { .pro-grid { grid-template-columns: 1fr; } }
+@media (max-width: 35em) {
   .pro-license-row .btn { flex: 1 1 100%; }
   .pro-status-pill { margin-left: 0; }
 }
+
+/* ---------- Narrow viewport / large-font overflow hardening ----------
+   Verified failures this fixes: at 320px the header (brand + Guide +
+   menu + theme) ended at 354px, the Pro panel Back button ended at
+   326px, and a long unbroken variable name expanded the page to
+   ~1800px at 200% font size. Everything below wraps or shrinks
+   instead of pushing controls off-screen; no font is made smaller. */
+body { overflow-x: clip; }
+.app, .panel, .workspace > * { min-width: 0; max-width: 100%; }
+.header { flex-wrap: wrap; }
+.brand { flex: 1 1 auto; min-width: 0; }
+.brand-icon { flex: 0 0 auto; }
+.brand-name { overflow-wrap: anywhere; }
+.header-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.app-menu { width: min(300px, calc(100vw - 20px)); max-height: calc(100dvh - 96px); overflow: auto; }
+.workspace { grid-template-columns: minmax(0, 300px) minmax(0, 1fr) minmax(0, 300px); }
+@media (max-width: 61.25em) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+.panel-heading-row { flex-wrap: wrap; }
+.panel-heading, .panel-title { min-width: 0; overflow-wrap: anywhere; }
+.back-btn { white-space: normal; text-align: center; flex: 0 1 auto; max-width: 100%; overflow-wrap: anywhere; }
+.btn { max-width: 100%; overflow-wrap: anywhere; }
+.editor-meta-row { flex-wrap: wrap; }
+.icon-field { flex: 0 1 76px; min-width: 64px; }
+.field-label, .hint, .hint code { overflow-wrap: anywhere; }
+.vars-form { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); }
+.var-field { min-width: 0; }
+.var-field label { overflow-wrap: anywhere; }
+.var-field input, .var-field textarea, .var-field select { min-width: 0; max-width: 100%; }
+.preview-box { overflow-wrap: anywhere; word-break: normal; }
+.preview-box .filled, .preview-box .empty { overflow-wrap: anywhere; }
+.lib-item, .history-item, .version-item { min-width: 0; }
+.lib-name, .history-name, .version-title, .version-preview { min-width: 0; }
+.tag-chip { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.pro-status-pill { white-space: normal; text-align: center; overflow-wrap: anywhere; }
+.pro-feature-list li, .pro-intro, .pro-note, .pro-warning, .footer { overflow-wrap: anywhere; }
+.license-key-input { flex-basis: min(260px, 100%); }
+.toast {
+  /* Above the guide backdrop (9999): a message must stay readable
+     while the guide is open instead of hiding underneath it. */
+  z-index: 10001;
+  flex-wrap: wrap; justify-content: center;
+  width: max-content; max-width: calc(100vw - 24px);
+  overflow-wrap: anywhere; border-radius: 18px;
+}
+#toast-text { min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- Reduced motion (single unified block) ----------
    One block governs every animation/transition in the app; JS reads

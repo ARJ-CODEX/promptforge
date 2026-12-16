@@ -22,11 +22,11 @@
 - 🔎 **Ranked multi-word search** — matches titles, tags, and template text, with favorites-only and tag-chip filters; large libraries render at most 100 matches at a time so typing stays smooth
 - 🕘 **Version history with compare & restore** — every save over a prompt keeps the previous version (up to 20, exact text preserved); compare any version line-by-line with the current editor text and restore it reversibly, with Undo
 - 🕘 **Recent copies** — your last 12 copied prompts with tags and variable values, restorable with one click and clearable at any time
-- 📊 **Live stats** — characters, words, and a rough token estimate before you paste into an AI chat
+- 📊 **Live stats** — characters, words, and a clearly labeled rough token estimate (`tokens (est.)`; real counts vary by model tokenizer) before you paste into an AI chat
 - 📤 **Import / Export** — back up or share your whole library as a JSON file, including version history (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
 - 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined instead of overwritten, and storage failures are reported honestly
 - ★ **Pro & Support, honestly** — every current feature is free; Pro is planned but not available for purchase yet, sponsor/crypto are disabled placeholders (no wallet published), and license keys can only be format-checked locally until verification is configured — nothing can charge you
-- 🔒 **Offline after first load** — installable PWA with a service-worker app shell; no account, API key, or tracking
+- 🔒 **Offline after first load** — installable PWA with a service-worker app shell (icons cached best-effort so one missing icon cannot break offline use); multi-tab safe, no account, API key, or tracking
 
 ## Getting Started
 
@@ -122,4 +122,4 @@ written permission from A.R.J.
 
 The application icon is transparent outside its brand frame, with glossy black only inside the frame.
 
-**Topics:** `prompt-engineering`, `ai-prompts`, `prompt-library`, `templates`, `offline`, `pwa`, `productivity`
+**Suggested GitHub topics** (repository settings, not set from this file): `prompt-engineering`, `ai-prompts`, `prompt-library`, `templates`, `offline`, `pwa`, `productivity`

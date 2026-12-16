@@ -48,7 +48,7 @@ Write placeholders in the template and a form field appears for each one:
 
 ## Live preview and statistics
 
-The Preview panel shows the finished prompt as you type, with filled values and remaining placeholders highlighted differently. Below it, character, word, and approximate token counts (roughly one token per four characters) help you judge length before pasting into an AI tool. For very large templates the preview display is truncated at 12,000 characters (with a note in the preview) so typing stays smooth; the statistics, the copied text, and the .txt export always cover the complete prompt exactly.
+The Preview panel shows the finished prompt as you type, with filled values and remaining placeholders highlighted differently. Below it, character, word, and approximate token counts (labeled "tokens (est.)") help you judge length. The estimate is a rough heuristic — short words count as about one token, long words, numbers, punctuation, emoji, and CJK text are weighted differently — and real counts vary by AI model and tokenizer, so never use it for billing or exact context limits. It before pasting into an AI tool. For very large templates the preview display is truncated at 12,000 characters (with a note in the preview) so typing stays smooth; the statistics, the copied text, and the .txt export always cover the complete prompt exactly.
 
 ## Copying and exporting one prompt
 
@@ -82,19 +82,20 @@ The Preview panel shows the finished prompt as you type, with filled values and 
 
 - The ☀️/🌙 button toggles the dark glossy-black FORGE theme and a light theme; your choice is remembered.
 - Shortcuts: Ctrl/Cmd+Enter copies, Ctrl/Cmd+S saves, Ctrl/Cmd+K focuses library search, Escape closes the menu or guide.
-- All actions are real buttons reachable by keyboard with a visible gold focus ring, touch targets are at least 44 pixels, and animations respect your system's reduced-motion setting: with reduced motion on, entrance, exit, and hover animations and smooth scrolling are turned off throughout the app, including the menu, guide, and toasts.
+- All actions are real buttons reachable by keyboard with a visible gold focus ring, touch targets are at least 44 pixels, layouts wrap instead of overflowing on narrow phones (down to 320 pixels) and at large browser font sizes, very long variable names wrap inside their field, and animations respect your system's reduced-motion setting: with reduced motion on, entrance, exit, and hover animations and smooth scrolling are turned off throughout the app, including the menu, guide, and toasts.
 - Browser Back returns to the previous editor state or panel inside PromptForge; it does not discard unsaved changes without asking.
 
 ## Data safety and privacy
 
 - Everything is stored locally in your browser (`localStorage`): library with version history, draft, recent copies, theme, and any Pro entitlement state. Nothing is sent to a server, and there are no accounts, ads, or analytics.
-- Stored and imported data are validated before use. If saved data is ever corrupted, PromptForge keeps a quarantined backup copy instead of silently overwriting it, and starts from a safe empty state.
+- Stored and imported data are validated before use. If saved data is ever corrupted or invalid, PromptForge keeps a quarantined backup copy instead of silently overwriting it, tells you which data was affected, and starts from a safe state.
+- You can keep PromptForge open in more than one tab: library, recent copies, theme, and Pro state update across tabs. If another tab saves a different draft while you have unsaved work, PromptForge warns you and pauses autosave in this tab so neither draft is silently lost — use the toast action to load the other tab's draft, or keep editing here to make this tab's draft the saved one.
 - Local storage is limited (typically a few megabytes per site). If saving fails because storage is full, export your library, then delete prompts or history you no longer need.
 - Clearing your browser's site data deletes PromptForge data too — export a backup regularly if your library matters.
 
 ## Offline use and updates
 
-After the first load, the app shell (page, styles, scripts, guide, and icons) is cached by a service worker, so PromptForge opens and works without a network connection. When a new version is available, a message offers a reload to update. Offline support needs a secure context (HTTPS or localhost); opening the file directly still works for editing, but installation and offline caching may not.
+After the first load, the app shell (page, styles, scripts, and guide) is cached by a service worker, so PromptForge opens and works without a network connection. Icons are cached best-effort: a missing icon can never block offline use. When a new version is available, a message offers a reload to update. Offline support needs a secure context (HTTPS or localhost); opening the file directly still works for editing, but installation and offline caching may not.
 
 ## Troubleshooting
 

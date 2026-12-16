@@ -4,6 +4,16 @@ All notable changes to PromptForge are documented here.
 
 ## Unreleased
 
+### Fixed (MiniMax findings verification pass)
+
+- Service worker no longer uses one atomic `cache.addAll` for the whole shell: required files precache, icons are best-effort (`Promise.allSettled`), navigation is cache-first with background refresh, and the cache is bumped to `promptforge-v7`. One missing icon previously meant no service worker and no offline mode at all.
+- Horizontal overflow on narrow phones and at large font sizes: the header, panel heading rows (including the Pro panel Back button at 320px), guide dialog header, editor meta row, and toast now wrap instead of pushing controls off-screen; breakpoints use `em` so large browser font settings stack panels earlier. Very long variable names and preview text wrap with `overflow-wrap: anywhere` instead of expanding the page.
+- Toasts render above the guide dialog instead of hiding underneath it.
+- Multi-tab safety: library, history, theme, and Pro state sync across tabs via the `storage` event; a conflicting draft from another tab warns and pauses autosave instead of being silently clobbered.
+- Corrupt or shape-invalid saved data now produces a specific notice naming the affected data (the quarantined backup already existed); it is no longer reported as "storage full" or dropped silently.
+- Token count is a labeled estimate (`tokens (est.)`) using a word/number/punctuation/CJK-aware heuristic instead of a flat characters/4, with the guide and README stating that real counts vary by model tokenizer.
+- README topics line is labeled as suggested repository topics, since topics are set in GitHub settings and cannot be declared from the README.
+
 ### Fixed (animation and performance audit pass)
 
 - List entrance motion no longer replays for every row on every render: at most the first 12 rows animate (transform/opacity only, short stagger), and only on the first render or a discrete view change (sort, favorites, or tag filter). Search typing, favorite toggles, saves, and editor loads do not replay it; identical library/version re-renders are skipped entirely. History animates at most 6 rows on load and only the new row after a copy; version rows animate at most 8 when the viewed prompt's versions change.

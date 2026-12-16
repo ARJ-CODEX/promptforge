@@ -34,6 +34,7 @@ let tagFilter = "";
 let dirty = false;
 let persistFailed = false;
 let suppressDraftPersist = false;
+let externalDraftConflict = false;
 let internalHistoryDepth = 0;
 const draft = { title: "", template: "", tags: [], icon: "" };
 
@@ -155,9 +156,17 @@ toastAction.addEventListener("click", () => {
 
 /* ---------- Storage ---------- */
 let storageWarningShown = false;
+const corruptDataKeys = [];
 const storage = Core.createSafeStorage(
   window.localStorage,
-  () => {
+  (error, key) => {
+    if (error instanceof SyntaxError) {
+      // Corrupt JSON was quarantined by core.js. Defer the notice to
+      // the end of init() so it is not overwritten by boot rendering,
+      // and never describe corruption as "storage full".
+      if (key && !corruptDataKeys.includes(key)) corruptDataKeys.push(key);
+      return;
+    }
     if (!storageWarningShown) {
       storageWarningShown = true;
       toast("Local storage is unavailable or full. Export your library to keep a backup ⚠️");
@@ -262,6 +271,13 @@ function confirmDiscard() {
 
 function persistDraft() {
   if (suppressDraftPersist) return true;
+  if (externalDraftConflict) {
+    // Another tab saved a different draft. Do not silently clobber it:
+    // autosave pauses until the user loads that draft (toast action)
+    // or deliberately keeps editing in this tab.
+    persistFailed = true;
+    return false;
+  }
   const ok = saveJSON("promptforge.draft", {
     editingId,
     title: draft.title,
@@ -326,6 +342,7 @@ function loadIntoEditor(prompt, options) {
 
 function onEditorInput() {
   suppressDraftPersist = false;
+  externalDraftConflict = false;
   draft.title = titleInput.value;
   draft.template = templateText.value;
   draft.tags = Core.parseTags(tagsInput.value);
@@ -388,6 +405,7 @@ function renderVars(force) {
       else if (kind === "input") input.type = "text";
       input.addEventListener("input", () => {
         suppressDraftPersist = false;
+        externalDraftConflict = false;
         values[name] = input.value;
         dirty = true;
         schedulePreview();
@@ -395,6 +413,7 @@ function renderVars(force) {
       });
       input.addEventListener("change", () => {
         suppressDraftPersist = false;
+        externalDraftConflict = false;
         values[name] = input.value;
         dirty = true;
         schedulePreview();
@@ -1547,11 +1566,80 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") persistDraft();
 });
 
+/* ---------- Multi-tab sync ----------
+ * Without this, two open tabs each hold a stale in-memory library and
+ * draft, and whichever saves last silently clobbers the other. Library,
+ * history, theme, and Pro state adopt the other tab's saved value; a
+ * draft is adopted only when this tab has no unsaved work, otherwise
+ * the user chooses via the toast and autosave pauses meanwhile. */
+window.addEventListener("storage", (event) => {
+  if (!event.key) return;
+  let parsed = null;
+  if (event.newValue !== null) {
+    try { parsed = JSON.parse(event.newValue); } catch { return; }
+  }
+  if (event.key === "promptforge.library") {
+    library = Core.validateLibrary(parsed || [], uid);
+    renderLibrary();
+    renderVersions();
+    toast("Library updated in another tab ✓");
+  } else if (event.key === "promptforge.history") {
+    history = Core.validateHistory(parsed || []);
+    renderHistory();
+  } else if (event.key === "promptforge.theme") {
+    applyTheme(event.newValue || "dark", false);
+  } else if (event.key === "promptforge.entitlement") {
+    entitlement = Core.validateEntitlementState(parsed);
+    renderProSection();
+  } else if (event.key === "promptforge.draft") {
+    const saved = parsed ? Core.validateDraft(parsed, library) : null;
+    const incoming = saved
+      ? { editingId: saved.editingId, title: saved.title, template: saved.template,
+          tags: saved.tags, icon: saved.icon, values: saved.values, dirty: saved.dirty }
+      : { editingId: null, title: "", template: "", tags: [], icon: "", values: {}, dirty: false };
+    const current = { editingId, title: draft.title, template: draft.template,
+      tags: draft.tags, icon: draft.icon, values, dirty };
+    if (JSON.stringify(incoming) === JSON.stringify(current)) return;
+    const adopt = () => {
+      externalDraftConflict = false;
+      suppressDraftPersist = false;
+      loadIntoEditor(
+        { id: incoming.editingId, title: incoming.title, template: incoming.template,
+          tags: incoming.tags, icon: incoming.icon },
+        { keepId: true, values: incoming.values, dirty: incoming.dirty }
+      );
+    };
+    if (!hasUnsavedWork()) {
+      adopt();
+      toast("Draft updated in another tab ✓");
+    } else {
+      externalDraftConflict = true;
+      toast("Another tab saved a different draft. Autosave here is paused so neither draft is lost ⚠️",
+        { label: "Load other tab draft", handler: adopt });
+    }
+  }
+});
+
 /* ---------- Boot ---------- */
+function quarantineInvalid(key, raw) {
+  try { storage.saveText(`${key}.corrupt-backup`, JSON.stringify(raw)); } catch { /* best effort */ }
+  if (!corruptDataKeys.includes(key)) corruptDataKeys.push(key);
+}
+
 function init() {
-  library = Core.validateLibrary(storage.load("promptforge.library", []), uid);
-  history = Core.validateHistory(storage.load("promptforge.history", []));
-  const saved = Core.validateDraft(storage.load("promptforge.draft", null), library);
+  const rawLibrary = storage.load("promptforge.library", []);
+  library = Core.validateLibrary(rawLibrary, uid);
+  if (!Array.isArray(rawLibrary) || library.length < rawLibrary.length) {
+    quarantineInvalid("promptforge.library", rawLibrary);
+  }
+  const rawHistory = storage.load("promptforge.history", []);
+  history = Core.validateHistory(rawHistory);
+  if (!Array.isArray(rawHistory) || history.length < rawHistory.length) {
+    quarantineInvalid("promptforge.history", rawHistory);
+  }
+  const rawDraft = storage.load("promptforge.draft", null);
+  const saved = Core.validateDraft(rawDraft, library);
+  if (rawDraft !== null && !saved) quarantineInvalid("promptforge.draft", rawDraft);
 
   if (saved) {
     loadIntoEditor(
@@ -1578,6 +1666,16 @@ function init() {
   renderLibrary();
   renderHistory({ animateCount: 6 });
   schedulePreview();
+  if (corruptDataKeys.length) {
+    const names = {
+      "promptforge.library": "library",
+      "promptforge.history": "recent copies",
+      "promptforge.draft": "draft",
+      "promptforge.entitlement": "Pro state",
+    };
+    const labels = corruptDataKeys.map((key) => names[key] || key).join(", ");
+    toast(`Some saved data (${labels}) was corrupted or invalid. A quarantined backup copy was kept and PromptForge started safely ⚠️`);
+  }
 
   if ("serviceWorker" in navigator && window.isSecureContext) {
     window.addEventListener("load", () => {
