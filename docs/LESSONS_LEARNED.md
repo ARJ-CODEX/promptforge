@@ -90,3 +90,24 @@ This note records reusable lessons from the PromptForge audit and repair pass fo
 - Quarantining corrupt data is only half the fix: the user must be told what was affected, and corruption must not be misreported as a full disk. Shape-invalid (valid JSON, wrong type) data needs the same treatment as unparseable JSON.
 - An estimate labeled as a count is a false claim. Token counts need an honest heuristic, an "est." label, and a stated limit (real counts depend on the model's tokenizer).
 - README text cannot set GitHub topics; label such lines as suggestions so documentation never claims repository state it does not control.
+
+## Contributor credit policy
+
+- Verified bug reporters may opt in to public credit by chosen display name and GitHub profile.
+- Never publish contributor credit without both verification and explicit consent; anonymous and pseudonymous reporting must remain available.
+- Keep private data, secrets, and sensitive security details out of public reports and contributor entries.
+- Credit is recognition only and does not change A.R.J ownership, copyright, licensing, payment, or decision authority.
+
+## Second MiniMax verification pass lessons
+
+- Cache Storage is per-origin, not per-app: a service worker must only delete its own prefixed caches and must match inside its own cache, or it destroys and can even serve sibling apps on the same origin.
+- A disappearing toast cannot guard a conflict. Any state that pauses saving (draft conflict, delete in another tab, corruption, blocked storage) needs a persistent banner plus a visible status line, and only an explicit user choice may resolve it — incidental typing is not consent to overwrite.
+- Deletion needs a tombstone/epoch, or stale tabs resurrect deleted data on their next autosave. The marker itself must be disclosed in the delete confirmation and guide.
+- Whole-collection writes must re-read the newest stored collection and apply the mutation to it; writing a stale in-memory array is last-writer-wins even with a storage-event listener.
+- Client-stored entitlement records are forgeable by definition. Without a configured verification service, stored Pro claims are unverifiable and must never be labeled "verified" in UI, docs, or tests.
+- Quarantine is only a recovery feature if the user can download/delete the quarantined copy in the UI, earlier copies are not overwritten, and a failed backup write is reported as failed.
+- A diff labeled "current" must update on edit or be relabeled/closed; Save-copy must define editor linkage (Save-As) instead of leaving a dirty unlinked draft; deleting the open record must mark the editor unsaved and move focus deliberately.
+- Modal dialogs must stop key propagation (Escape and shortcuts leak behind them), return focus to a visible opener, and keep focus trapped even when focus starts outside. Live regions should be dedicated, present from load, and updated after a frame.
+- Measure touch targets and font sizes in the rendered page (44px / 12px floors), including small buttons, footer links, and nested clickable chips — interactive elements inside buttons are inaccessible.
+- Accessing `localStorage` can itself throw. Probe it, fall back to session memory, and tell the user plainly.
+- A performance test that waits a fixed sleep or returns before the debounced render measures nothing; wait for the observable result, then assert the budget.

@@ -661,11 +661,67 @@
   function createSafeStorage(storage, onError, onSuccess) {
     const report = typeof onError === "function" ? onError : function () {};
     const succeed = typeof onSuccess === "function" ? onSuccess : function () {};
+    // Blocked storage (cookies/site data disabled, some private modes):
+    // accessing localStorage itself can throw, and callers pass null then.
+    // Fall back to session-only memory so the app still works, and say so
+    // via `persistent: false` instead of crashing on boot.
+    const usable =
+      storage &&
+      typeof storage.getItem === "function" &&
+      typeof storage.setItem === "function" &&
+      typeof storage.removeItem === "function";
+    const memory = new Map();
+    const backing = usable
+      ? storage
+      : {
+          getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+          setItem: (key, value) => memory.set(key, String(value)),
+          removeItem: (key) => memory.delete(key),
+        };
+    // Quarantine without destroying an earlier quarantined copy: use the
+    // first free .corrupt-backup[.N] slot. Returns the backup key or null
+    // when the backup write itself failed (quota/blocked), so callers can
+    // report that honestly instead of claiming a backup was kept.
+    function quarantine(key, raw) {
+      for (let slot = 1; slot <= 5; slot += 1) {
+        const backupKey = slot === 1 ? `${key}.corrupt-backup` : `${key}.corrupt-backup.${slot}`;
+        try {
+          const existing = backing.getItem(backupKey);
+          if (existing === raw) return backupKey;
+          if (existing !== null) continue;
+          backing.setItem(backupKey, raw);
+          return backupKey;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
     return {
+      persistent: Boolean(usable),
+      quarantine,
+      listKeys(prefix) {
+        const keys = [];
+        try {
+          if (usable && typeof backing.length === "number" && typeof backing.key === "function") {
+            for (let i = 0; i < backing.length; i += 1) {
+              const key = backing.key(i);
+              if (key && (!prefix || key.startsWith(prefix))) keys.push(key);
+            }
+          } else {
+            for (const key of memory.keys()) {
+              if (!prefix || key.startsWith(prefix)) keys.push(key);
+            }
+          }
+        } catch (error) {
+          report(error, prefix || "");
+        }
+        return keys;
+      },
       load(key, fallback) {
         let raw;
         try {
-          raw = storage.getItem(key);
+          raw = backing.getItem(key);
         } catch (error) {
           report(error, key);
           return fallback;
@@ -676,16 +732,14 @@
           succeed(key);
           return parsed;
         } catch (error) {
-          // Quarantine corrupt data instead of letting the next save destroy
-          // the only copy. Best effort: quota may also block the backup.
-          try { storage.setItem(`${key}.corrupt-backup`, raw); } catch { /* ignore */ }
-          report(error, key);
+          const backupKey = quarantine(key, raw);
+          report(error, key, { quarantined: Boolean(backupKey), backupKey });
           return fallback;
         }
       },
       save(key, value) {
         try {
-          storage.setItem(key, JSON.stringify(value));
+          backing.setItem(key, JSON.stringify(value));
           succeed(key);
           return true;
         } catch (error) {
@@ -695,7 +749,7 @@
       },
       remove(key) {
         try {
-          storage.removeItem(key);
+          backing.removeItem(key);
           succeed(key);
           return true;
         } catch (error) {
@@ -705,7 +759,7 @@
       },
       saveText(key, value) {
         try {
-          storage.setItem(key, String(value));
+          backing.setItem(key, String(value));
           succeed(key);
           return true;
         } catch (error) {
@@ -715,7 +769,7 @@
       },
       loadText(key, fallback) {
         try {
-          const value = storage.getItem(key);
+          const value = backing.getItem(key);
           return value === null ? fallback : value;
         } catch (error) {
           report(error, key);
@@ -806,16 +860,19 @@
   }
 
   // Stored entitlement state is untrusted input (anyone can edit
-  // localStorage), so it is validated field by field. Only a record
-  // marked as issued by the license service, verified in the past,
-  // and not expired can be active; anything else safely falls back
-  // to the free plan. This is a state-integrity check, not proof of
-  // purchase: real verification happens server-side before such a
-  // record is ever written.
-  function validateEntitlementState(raw, now) {
+  // localStorage and write source:"license-server" by hand), so a stored
+  // record alone can never prove Pro. While no license verification
+  // service is configured, every stored Pro claim is invalid/unverifiable
+  // and the free plan applies. Only when verification is configured (the
+  // record was just returned by that service, passed in via options) can
+  // a well-formed, unexpired record be active.
+  function validateEntitlementState(raw, now, options) {
     const at = cleanTimestamp(now) || Date.now();
+    const verificationConfigured =
+      isPlainObject(options) &&
+      (options.verificationConfigured === true || options.licenseVerification === "configured");
     if (!isPlainObject(raw)) return { ...FREE_ENTITLEMENT, features: [] };
-    if (raw.plan !== "pro" || raw.source !== "license-server") {
+    if (raw.plan !== "pro" || raw.source !== "license-server" || !verificationConfigured) {
       return { ...FREE_ENTITLEMENT, features: [], status: raw.plan === "pro" ? "invalid" : "free" };
     }
     const verifiedAt = cleanTimestamp(raw.verifiedAt);
@@ -835,8 +892,8 @@
   // Feature flags: free available features are always on; planned
   // features are always off; shipped Pro features need an active
   // verified entitlement (optionally scoped to its feature list).
-  function resolveFeatureFlags(rawState, now) {
-    const state = validateEntitlementState(rawState, now);
+  function resolveFeatureFlags(rawState, now, options) {
+    const state = validateEntitlementState(rawState, now, options);
     const flags = {};
     for (const feature of FEATURES) {
       if (feature.status !== "available") flags[feature.id] = false;
@@ -850,9 +907,9 @@
     return flags;
   }
 
-  function hasFeature(rawState, featureId, now) {
+  function hasFeature(rawState, featureId, now, options) {
     if (!FEATURE_BY_ID.has(featureId)) return false;
-    return resolveFeatureFlags(rawState, now)[featureId] === true;
+    return resolveFeatureFlags(rawState, now, options)[featureId] === true;
   }
 
   // The activation decision the UI acts on. With no verification

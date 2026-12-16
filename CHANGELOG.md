@@ -4,6 +4,24 @@ All notable changes to PromptForge are documented here.
 
 ## Unreleased
 
+- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+
+
+- Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
+
+### Fixed (second MiniMax findings verification pass)
+
+- Service-worker activation now deletes only `promptforge-*` caches and cache lookups match inside PromptForge's own cache, so other apps on the same origin keep their Cache Storage and can never be served as PromptForge. Cache bumped to `promptforge-v9`; icons remain best-effort precache (binary icon upload still pending, so installability on the live site depends on those files being published).
+- Delete-all, draft conflicts, and corrupt cross-tab data no longer collapse to last-writer-wins: a deletion epoch plus persistent banners pause saving in other/stale tabs until the user explicitly keeps or discards that tab's work, typing alone never resolves a draft conflict, and the editor always shows when autosave is paused or failing.
+- Whole-library writes re-read the newest stored library/history first, so a stale tab cannot overwrite another tab's newer prompts; corrupt or shape-invalid cross-tab values are quarantined and surfaced instead of ignored.
+- Compare view refreshes as the editor changes (never a stale diff labeled "current editor") and closing it returns focus to its Compare button. Save copy now switches the editor to the saved copy, linked and clean. Deleting the prompt being edited leaves its text as an explicitly unsaved draft, and delete moves focus to the next prompt instead of `<body>`.
+- Stored Pro state can no longer be forged from local storage: while license verification is not configured, every stored Pro claim is unverifiable and the free plan applies; the UI never calls local state "verified".
+- Quarantined corrupt data is recoverable in the UI (Backup → Quarantined data: download or delete), earlier quarantined copies are not overwritten, and a failed quarantine backup write is reported honestly instead of claimed as kept.
+- Guide dialog: Escape/shortcuts no longer leak to the app behind it, focus returns to a visible opener (including when opened from the menu), and the guide text is keyboard-focusable. Toasts announce through a dedicated live region in reading order.
+- All touch targets are at least 44px (including Copy and small buttons on mobile, tag filters as real buttons outside the open-prompt button, footer links, and the title field) and no visible text is below 12px.
+- Blocked browser storage no longer prevents boot: PromptForge runs session-only with a persistent banner and export action.
+- Fixed an incomplete sentence in the guide's token-estimate paragraph and regenerated the in-app guide from `GUIDE.md`.
+- Browser performance checks now measure until the debounced search/preview actually renders instead of timing an empty wait.
 ### Fixed (MiniMax findings verification pass)
 
 - Service worker no longer uses one atomic `cache.addAll` for the whole shell: required files precache, icons are best-effort (`Promise.allSettled`), navigation is cache-first with background refresh, and the cache is bumped to `promptforge-v7`. One missing icon previously meant no service worker and no offline mode at all.

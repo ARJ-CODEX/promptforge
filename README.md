@@ -13,6 +13,29 @@
 
 **🔗 Live demo: [arj-codex.github.io/promptforge](https://arj-codex.github.io/promptforge)**
 
+<!-- download-status:start -->
+## Download
+
+**Current version:** 1.0.0 (development version on `main`)
+
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/promptforge/releases)
+
+No GitHub Release has been published for this app yet, so there is no official installer to download from that page today. The link is kept here so the first official release is easy to find.
+
+| Platform | Availability | Install |
+| --- | --- | --- |
+| Android | No native APK; installable PWA | Open the official web app linked in this repository, then use the browser menu to install or add it to the home screen. |
+| Windows | No native installer; installable PWA | Open the official web app linked in this repository, then use the browser install button if offered. |
+| Linux | No native package; installable PWA | Open the official web app linked in this repository, then use the browser install button if offered. |
+
+### Verify before installing
+
+- Download only from the official GitHub Releases page above.
+- When release assets are published, verify the SHA-256 checksum if a checksum file is provided with that release. No checksum is claimed here for an unpublished or older asset.
+- Android release signing and Windows code signing require owner signing material. Until a release explicitly states otherwise, treat Android builds as debug-signed or unsigned and Windows builds as unsigned; operating-system warnings may appear.
+- See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
+<!-- download-status:end -->
+
 ## Features
 
 - 📚 **Built-in starter templates** — code review, debugging, blog writing, emails, learning, AI-image prompts, translation, summarizing
@@ -24,9 +47,9 @@
 - 🕘 **Recent copies** — your last 12 copied prompts with tags and variable values, restorable with one click and clearable at any time
 - 📊 **Live stats** — characters, words, and a clearly labeled rough token estimate (`tokens (est.)`; real counts vary by model tokenizer) before you paste into an AI chat
 - 📤 **Import / Export** — back up or share your whole library as a JSON file, including version history (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
-- 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined instead of overwritten, and storage failures are reported honestly
+- 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined (downloadable under Backup → Quarantined data) instead of overwritten, blocked storage runs session-only with a clear banner, and storage failures are reported honestly
 - ★ **Pro & Support, honestly** — every current feature is free; Pro is planned but not available for purchase yet, sponsor/crypto are disabled placeholders (no wallet published), and license keys can only be format-checked locally until verification is configured — nothing can charge you
-- 🔒 **Offline after first load** — installable PWA with a service-worker app shell (icons cached best-effort so one missing icon cannot break offline use); multi-tab safe, no account, API key, or tracking
+- 🔒 **Offline after first load** — installable PWA with a service-worker app shell (icons cached best-effort so one missing icon cannot break offline use; activation only ever deletes PromptForge caches, never other apps on the same origin); multi-tab safe with persistent conflict/delete/corruption banners instead of last-writer-wins, no account, API key, or tracking
 
 ## Getting Started
 
@@ -62,7 +85,9 @@ is no price and no checkout.
   charges you. Entitlement/feature-flag architecture lives in `core.js`
   (`FEATURES`, `COMMERCE`, `validateEntitlementState`, `resolveFeatureFlags`,
   `planLicenseActivation`): stored Pro state is re-validated on every load and
-  safely falls back to the free plan when invalid or expired.
+  safely falls back to the free plan when invalid or expired. A stored
+  record alone can never activate Pro while license verification is not
+  configured, so hand-edited local storage cannot forge a verified state.
 
 ## ⌨️ Keyboard Shortcuts
 
@@ -123,3 +148,11 @@ written permission from A.R.J.
 The application icon is transparent outside its brand frame, with glossy black only inside the frame.
 
 **Suggested GitHub topics** (repository settings, not set from this file): `prompt-engineering`, `ai-prompts`, `prompt-library`, `templates`, `offline`, `pwa`, `productivity`
+
+## Bug reports and contributor credit
+
+A person who submits a valid bug report that A.R.J verifies may opt in to public credit as a development contributor. With explicit consent, the contributor's chosen display name and GitHub profile may be listed in `CONTRIBUTORS.md` and linked from the README or guide.
+
+Credit is never added without both verification and consent. Reporters may remain anonymous or use a pseudonym. Do not include passwords, API keys, private files, personal data, or unredacted security details in a public report. Duplicate, spam, self-promotional, abusive, or unverifiable reports are not eligible for credit.
+
+Contributor credit is recognition only. It does not transfer ownership, copyright, licensing rights, payment rights, or project decision authority. A.R.J remains the owner of this app. A credited contributor may request correction or removal of their public credit. See `CONTRIBUTING.md` for the reporting and opt-in process.

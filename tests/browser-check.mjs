@@ -67,7 +67,13 @@ const consoleErrors = [];
 const failedRequests = [];
 const send = (method, params = {}) => new Promise((resolve) => {
   const id = ++nextId;
-  pending.set(id, resolve);
+  // A hung CDP call must fail loudly, never let Node exit 0 with
+  // unsettled top-level await and silently skip the remaining checks.
+  const timer = setTimeout(() => {
+    pending.delete(id);
+    resolve({ result: {}, __timeout: method });
+  }, 15000);
+  pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
   ws.send(JSON.stringify({ id, method, params }));
 });
 ws.onmessage = (message) => {
@@ -108,7 +114,13 @@ async function waitFor(expression, label) {
 }
 async function shot(name) {
   mkdirSync(SHOTS, { recursive: true });
-  const reply = await send("Page.captureScreenshot", { format: "png" });
+  let reply = await send("Page.captureScreenshot", { format: "png" });
+  if (!reply.result?.data) {
+    await sleep(500);
+    reply = await send("Page.captureScreenshot", { format: "png" });
+  }
+  check(`screenshot ${name}`, Boolean(reply.result?.data));
+  if (!reply.result?.data) return "";
   const path = join(SHOTS, name);
   writeFileSync(path, Buffer.from(reply.result.data, "base64"));
   console.log(`SHOT  ${path}`);
@@ -428,11 +440,16 @@ const searchMs = await evaluate(`(async () => {
   const start = performance.now();
   s.value = "coding searchable";
   s.dispatchEvent(new Event("input", { bubbles: true }));
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // Measure until the debounced search render actually lands, not an
+  // empty animation-frame wait before the work happens.
+  await new Promise((resolve) => {
+    const poll = () => document.getElementById("result-status").textContent.includes("500 of")
+      ? resolve() : setTimeout(poll, 10);
+    poll();
+  });
   return performance.now() - start;
 })()`);
 check("large-library search stays responsive", searchMs < 1000, `${searchMs.toFixed(1)}ms`);
-await sleep(600); // 120ms debounce + render
 check("debounced large-library search returns ranked matches",
   await evaluate(`document.getElementById("result-status").textContent.includes("500 of your prompts match")`),
   await evaluate(`document.getElementById("result-status").textContent`));
@@ -446,7 +463,11 @@ const largePreviewMs = await evaluate(`(async () => {
   const start = performance.now();
   el.value = "word ".repeat(19000) + "{{topic}} " + "tail ".repeat(500);
   el.dispatchEvent(new Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 700));
+  await new Promise((resolve) => {
+    const poll = () => document.getElementById("preview-box").textContent.includes("Preview truncated")
+      ? resolve() : setTimeout(poll, 10);
+    poll();
+  });
   return performance.now() - start;
 })()`);
 check("large-template preview renders without a long stall", largePreviewMs < 2000,
@@ -545,7 +566,7 @@ await waitFor(`!!document.getElementById("pro-panel")`, "reload with forged enti
 await sleep(700);
 check("forged Pro state is downgraded to the free plan",
   await evaluate(`document.getElementById("pro-status-pill").textContent === "Free plan" &&
-    document.getElementById("pro-entitlement-status").textContent.includes("was not valid") &&
+    document.getElementById("pro-entitlement-status").textContent.includes("could not be verified") &&
     !document.getElementById("license-remove-btn").hidden`));
 await evaluate(`document.getElementById("license-remove-btn").click()`);
 await sleep(300);
@@ -571,8 +592,8 @@ const smallTargets = await evaluate(`[...document.querySelectorAll("button, sele
   .filter((el) => el.offsetParent !== null)
   .map((el) => ({ label: el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24),
                   h: el.getBoundingClientRect().height }))
-  .filter((t) => t.h > 0 && t.h < 40)`);
-check("visible touch targets are at least 40px tall", smallTargets.length === 0,
+  .filter((t) => t.h > 0 && t.h < 43.5)`);
+check("visible touch targets are at least 44px tall", smallTargets.length === 0,
   JSON.stringify(smallTargets.slice(0, 5)));
 await shot("mobile-390x844.png");
 await evaluate(`document.getElementById("menu-toggle").click()`);
@@ -718,7 +739,9 @@ await waitFor(`!!document.getElementById("editor-panel")`, "corrupt-data load");
 await sleep(900);
 check("corrupt library is quarantined and reported specifically",
   await evaluate(`localStorage.getItem("promptforge.library.corrupt-backup") === "{broken json" &&
-    document.getElementById("toast-text").textContent.includes("corrupted or invalid")`),
+    document.getElementById("toast-text").textContent.includes("corrupted or invalid") &&
+    !document.getElementById("recovery-panel").hidden &&
+    document.getElementById("recovery-list").textContent.includes("Download")`),
   await evaluate(`document.getElementById("toast-text").textContent`));
 await evaluate(`(() => {
   const library = [{ id: "tab-1", icon: "⭐", title: "From Other Tab", tags: [],
@@ -744,13 +767,257 @@ await evaluate(`(() => {
 await sleep(400);
 check("conflicting draft from another tab warns instead of clobbering",
   await evaluate(`document.getElementById("template-text").value === "my unsaved work {{x}}" &&
-    document.getElementById("toast-text").textContent.includes("Another tab saved a different draft") &&
-    !document.getElementById("toast-action").hidden`));
-await evaluate(`document.getElementById("toast-action").click()`);
+    document.querySelector('[data-banner-id="draft-conflict"]') !== null &&
+    document.getElementById("draft-status").textContent.includes("Autosave paused")`));
+await evaluate(`(() => {
+  const el = document.getElementById("template-text");
+  el.value = "my unsaved work edited {{x}}";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+})()`);
+await sleep(500);
+check("typing does not resolve the draft conflict or overwrite the other draft",
+  await evaluate(`document.querySelector('[data-banner-id="draft-conflict"]') !== null &&
+    !String(localStorage.getItem("promptforge.draft") || "").includes("edited")`));
+await evaluate(`[...document.querySelectorAll('[data-banner-id="draft-conflict"] button')]
+  .find((b) => b.textContent.includes("Load other")).click()`);
 await sleep(400);
-check("toast action loads the other tab draft on request",
-  await evaluate(`document.getElementById("template-text").value === "other tab draft {{y}}"`));
+check("banner action loads the other tab draft on request",
+  await evaluate(`document.getElementById("template-text").value === "other tab draft {{y}}" &&
+    document.querySelector('[data-banner-id="draft-conflict"]') === null`));
 await evaluate(`localStorage.clear()`);
+
+
+/* ---------- Second MiniMax pass: sizes, save-copy, compare, delete, Pro ---------- */
+await setViewport(390, 844, true);
+await send("Page.navigate", { url: URL_UNDER_TEST });
+await waitFor(`!!document.querySelector(".arj-guide-button")`, "second-pass load");
+await sleep(700);
+check("all visible buttons/inputs are at least 44px tall on mobile",
+  await evaluate(`[...document.querySelectorAll("button, input, select")]
+    .filter((el) => el.offsetParent !== null && !el.hidden)
+    .every((el) => el.getBoundingClientRect().height >= 43.5)`),
+  await evaluate(`[...document.querySelectorAll("button, input, select")]
+    .filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height < 43.5)
+    .map((el) => el.id || el.className || el.textContent).join(",")`));
+check("Copy button is at least 44px on mobile",
+  await evaluate(`document.getElementById("copy-btn").getBoundingClientRect().height >= 44`),
+  await evaluate(`String(document.getElementById("copy-btn").getBoundingClientRect().height)`));
+check("no visible text below 12px",
+  await evaluate(`[...document.querySelectorAll("body *")]
+    .filter((el) => el.children.length === 0 && el.textContent.trim() && el.offsetParent !== null)
+    .every((el) => parseFloat(getComputedStyle(el).fontSize) >= 11.99)`),
+  await evaluate(`[...document.querySelectorAll("body *")]
+    .filter((el) => el.children.length === 0 && el.textContent.trim() && el.offsetParent !== null &&
+      parseFloat(getComputedStyle(el).fontSize) < 11.99)
+    .map((el) => el.className + ":" + getComputedStyle(el).fontSize).join(",")`));
+check("tag chips are real buttons outside the open-prompt button",
+  await evaluate(`[...document.querySelectorAll(".tag-chip")]
+    .every((chip) => chip.tagName === "BUTTON" && !chip.closest(".lib-open"))`));
+
+// Save copy switches to the copy, linked and clean
+await evaluate(`(() => {
+  const set = (id, v) => { const el = document.getElementById(id);
+    el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+  set("prompt-title", "Copy Source");
+  set("template-text", "source {{x}}");
+  document.getElementById("save-btn").click();
+  set("template-text", "source edited {{x}}");
+  document.getElementById("duplicate-btn").click();
+})()`);
+await sleep(500);
+check("Save copy edits the saved copy, not a dirty unlinked draft",
+  await evaluate(`document.getElementById("prompt-title").value === "Copy Source copy" &&
+    JSON.parse(localStorage.getItem("promptforge.draft")).dirty === false &&
+    JSON.parse(localStorage.getItem("promptforge.library"))
+      .some((p) => p.title === "Copy Source copy" && p.template === "source edited {{x}}") &&
+    JSON.parse(localStorage.getItem("promptforge.library"))
+      .some((p) => p.title === "Copy Source" && p.template === "source {{x}}")`));
+
+// Compare refreshes on edit and close returns focus
+await evaluate(`(() => {
+  const el = document.getElementById("template-text");
+  el.value = "copy v2 {{x}}";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("save-btn").click();
+})()`);
+await sleep(400);
+await evaluate(`document.querySelector("#version-list .version-actions button").click()`);
+await sleep(300);
+await evaluate(`(() => {
+  const el = document.getElementById("template-text");
+  el.value = "copy v3 fresh line {{x}}";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+})()`);
+await sleep(600);
+check("compare diff refreshes instead of going stale",
+  await evaluate(`document.getElementById("diff-lines").textContent.includes("copy v3 fresh line") &&
+    !document.getElementById("diff-heading").textContent.includes("updating")`));
+await evaluate(`document.getElementById("diff-close").focus();
+  document.getElementById("diff-close").click()`);
+await sleep(400);
+check("closing compare returns focus to the Compare button",
+  await evaluate(`document.activeElement?.dataset?.versionId !== undefined &&
+    document.activeElement.textContent === "Compare"`),
+  await evaluate(`document.activeElement?.tagName + ":" + document.activeElement?.textContent`));
+
+// Delete currently-edited prompt: orphan marked unsaved, focus deliberate
+await evaluate(`document.querySelector('[aria-label="Delete Copy Source copy"]').click()`);
+await sleep(500);
+check("deleting edited prompt leaves an explicitly unsaved draft and moves focus",
+  await evaluate(`document.getElementById("template-text").value.includes("copy v3") &&
+    JSON.parse(localStorage.getItem("promptforge.draft")).dirty === true &&
+    JSON.parse(localStorage.getItem("promptforge.draft")).editingId === null &&
+    document.activeElement !== document.body`));
+
+// Forged Pro state cannot activate
+await evaluate(`localStorage.setItem("promptforge.entitlement", JSON.stringify({
+  plan: "pro", source: "license-server", verifiedAt: Date.now() - 1000, features: ["batch-tools"] }))`);
+await send("Page.reload");
+await waitFor(`!!document.getElementById("pro-status-pill")`, "forged pro load");
+await sleep(700);
+check("forged local Pro state is not shown as verified/active",
+  await evaluate(`document.getElementById("pro-status-pill").textContent === "Free plan" &&
+    document.getElementById("pro-entitlement-status").textContent.includes("could not be verified")`));
+
+// Guide: shortcuts/Escape do not leak, focus returns to Guide button from menu
+await evaluate(`document.getElementById("menu-toggle").click()`);
+await sleep(300);
+await evaluate(`document.getElementById("menu-guide").click()`);
+await sleep(400);
+check("guide opens from menu", await evaluate(`!!document.querySelector(".arj-guide-backdrop")`));
+await send("Input.dispatchKeyEvent", { type: "keyDown", key: "s", code: "KeyS", modifiers: 2 });
+await send("Input.dispatchKeyEvent", { type: "keyUp", key: "s", code: "KeyS", modifiers: 2 });
+await sleep(300);
+check("Ctrl+S does not fire behind the guide",
+  await evaluate(`!!document.querySelector(".arj-guide-backdrop") &&
+    !document.getElementById("toast-text").textContent.includes("Saved to library")`));
+await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+await sleep(400);
+check("guide Escape closes only the guide and returns focus to Guide button",
+  await evaluate(`!document.querySelector(".arj-guide-backdrop") &&
+    document.activeElement.classList.contains("arj-guide-button")`),
+  await evaluate(`document.activeElement?.className`));
+
+// Other apps' caches survive; corrupt cross-tab value is surfaced
+check("other origin caches are preserved by PromptForge SW scope",
+  await evaluate(`(async () => {
+    const other = await caches.open("other-app-v1");
+    await other.put("./other.txt", new Response("keep me"));
+    const names = await caches.keys();
+    return names.includes("other-app-v1") && names.some((n) => n.startsWith("promptforge-"));
+  })()`));
+await evaluate(`window.dispatchEvent(new StorageEvent("storage", {
+  key: "promptforge.library", newValue: "{corrupt from other tab" }))`);
+await sleep(400);
+check("corrupt cross-tab library is surfaced, not ignored",
+  await evaluate(`document.querySelector('[data-banner-id="corrupt-promptforge.library"]') !== null &&
+    localStorage.getItem("promptforge.library.corrupt-backup") !== null`));
+await evaluate(`[...document.querySelectorAll('[data-banner-id="corrupt-promptforge.library"] button')]
+  .find((b) => b.textContent.includes("Keep this tab")).click()`);
+await sleep(400);
+
+// Delete in another tab: this tab pauses, does not resurrect
+await evaluate(`(() => {
+  const epoch = "test-epoch-" + Date.now();
+  localStorage.setItem("promptforge.dataEpoch", epoch);
+  window.dispatchEvent(new StorageEvent("storage", { key: "promptforge.dataEpoch", newValue: epoch }));
+})()`);
+await sleep(400);
+check("delete elsewhere pauses this tab with a persistent banner",
+  await evaluate(`document.querySelector('[data-banner-id="deleted-elsewhere"]') !== null &&
+    document.getElementById("draft-status").textContent.includes("Autosave paused")`));
+await evaluate(`[...document.querySelectorAll('[data-banner-id="deleted-elsewhere"] button')]
+  .find((b) => b.textContent.includes("Discard")).click()`);
+await sleep(500);
+check("discard after delete elsewhere clears this tab",
+  await evaluate(`document.querySelector('[data-banner-id="deleted-elsewhere"]') === null`));
+
+/* ---------- Real second tab: draft conflict + delete elsewhere ---------- */
+const created = await send("Target.createTarget", { url: URL_UNDER_TEST });
+const targetId = created.result?.targetId;
+await sleep(1500);
+const allTargets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+const second = allTargets.find((t) => t.id === targetId);
+if (second) {
+  const ws2 = new WebSocket(second.webSocketDebuggerUrl);
+  await new Promise((resolve) => { ws2.onopen = resolve; });
+  let id2 = 0; const pending2 = new Map();
+  ws2.onmessage = (m) => { const msg = JSON.parse(m.data);
+    if (msg.id && pending2.has(msg.id)) { pending2.get(msg.id)(msg); pending2.delete(msg.id); }
+    if (msg.method === "Page.javascriptDialogOpening") {
+      ws2.send(JSON.stringify({ id: ++id2, method: "Page.handleJavaScriptDialog", params: { accept: true } }));
+    } };
+  const send2 = (method, params = {}) => new Promise((resolve) => {
+    const id = ++id2; pending2.set(id, resolve);
+    ws2.send(JSON.stringify({ id, method, params })); });
+  const eval2 = async (expression) => {
+    const reply = await send2("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    return reply.result?.result?.value; };
+  await send2("Page.enable"); await send2("Runtime.enable");
+  await sleep(1000);
+  // Both tabs start from a clean empty draft.
+  await eval2(`localStorage.setItem("promptforge.draft", JSON.stringify({
+    editingId: null, title: "", template: "", tags: [], icon: "", values: {}, dirty: false }))`);
+  await eval2(`location.reload()`);
+  await evaluate(`location.reload()`);
+  await sleep(1800);
+  // Tab 1 has unsaved work (tab 2 adopts it while clean); tab 2 then
+  // saves a different draft, which must conflict in tab 1.
+  await evaluate(`(() => { const el = document.getElementById("template-text");
+    el.value = "tab one unsaved {{x}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await sleep(900);
+  await eval2(`(() => { const el = document.getElementById("template-text");
+    el.value = "tab two draft {{y}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await sleep(900);
+  check("real second tab draft conflict shows persistent banner in first tab",
+    await evaluate(`document.querySelector('[data-banner-id="draft-conflict"]') !== null &&
+      document.getElementById("template-text").value === "tab one unsaved {{x}}"`));
+  await evaluate(`[...document.querySelectorAll('[data-banner-id="draft-conflict"] button')]
+    .find((b) => b.textContent.includes("Keep this tab"))?.click()`);
+  await sleep(600);
+  check("keeping first tab draft wins explicitly in storage",
+    await evaluate(`String(localStorage.getItem("promptforge.draft")).includes("tab one unsaved")`));
+  // Tab 2 deletes all data; tab 1 must pause, not resurrect.
+  await eval2(`document.getElementById("delete-data-btn").click()`);
+  await sleep(900);
+  check("real delete in second tab pauses first tab",
+    await evaluate(`document.querySelector('[data-banner-id="deleted-elsewhere"]') !== null`));
+  await evaluate(`(() => { const el = document.getElementById("template-text");
+    el.value = "tab one unsaved edited {{x}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await sleep(700);
+  check("typing in paused tab does not resurrect deleted draft",
+    await evaluate(`localStorage.getItem("promptforge.draft") === null`));
+  await evaluate(`[...document.querySelectorAll('[data-banner-id="deleted-elsewhere"] button')]
+    .find((b) => b.textContent.includes("Discard")).click()`);
+  await sleep(500);
+  ws2.close();
+  await send("Target.closeTarget", { targetId });
+} else {
+  check("real second tab could be opened", false);
+}
+
+/* ---------- Blocked storage: app boots session-only ---------- */
+const blockedScript = await send("Page.addScriptToEvaluateOnNewDocument", {
+  source: `Object.defineProperty(window, "localStorage", {
+    configurable: true, get() { throw new Error("blocked"); } });`,
+});
+await send("Page.navigate", { url: URL_UNDER_TEST });
+await waitFor(`!!document.getElementById("editor-panel")`, "blocked-storage load");
+await sleep(900);
+check("blocked storage boots with session-only banner and usable editor",
+  await evaluate(`document.querySelector('[data-banner-id="storage-blocked"]') !== null &&
+    !!document.getElementById("template-text")`));
+await evaluate(`(() => { const el = document.getElementById("template-text");
+  el.value = "session only {{x}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+await sleep(400);
+check("blocked storage editor still previews",
+  await evaluate(`document.getElementById("preview-box").textContent.includes("session only")`));
+await shot("mobile-blocked-storage.png");
+if (blockedScript.result?.identifier) {
+  await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: blockedScript.result.identifier });
+}
+await evaluate(`try { localStorage.clear(); } catch {}`).catch(() => {});
 
 /* ---------- Console and network cleanliness ---------- */
 const realConsoleErrors = consoleErrors.filter((e) => !/favicon/.test(e));

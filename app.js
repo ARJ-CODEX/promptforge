@@ -35,6 +35,10 @@ let dirty = false;
 let persistFailed = false;
 let suppressDraftPersist = false;
 let externalDraftConflict = false;
+let pendingOtherDraft = null;
+let dataEpoch = null;
+let deletedElsewhere = false;
+const corruptExternalKeys = new Set();
 let internalHistoryDepth = 0;
 const draft = { title: "", template: "", tags: [], icon: "" };
 
@@ -74,13 +78,20 @@ const diffHeading = $("diff-heading");
 const diffSummary = $("diff-summary");
 const diffLinesEl = $("diff-lines");
 let comparedVersionId = null;
+let comparedVersion = null;
 let diffExitTimer = 0;
+let diffRefreshTimer = 0;
 let entitlement = { ...Core.FREE_ENTITLEMENT, features: [] };
 const proStatusPill = $("pro-status-pill");
 const proEntitlementStatus = $("pro-entitlement-status");
 const licenseKeyInput = $("license-key-input");
 const licenseKeyResult = $("license-key-result");
 const licenseRemoveBtn = $("license-remove-btn");
+const srAnnouncer = $("sr-announcer");
+const syncBannersEl = $("sync-banners");
+const draftStatusEl = $("draft-status");
+const recoveryPanel = $("recovery-panel");
+const recoveryList = $("recovery-list");
 const menuToggle = $("menu-toggle");
 const appMenu = $("app-menu");
 
@@ -134,7 +145,76 @@ function hideToast() {
     toastAction.hidden = true;
   });
 }
+function announce(msg) {
+  if (!srAnnouncer) return;
+  // Clear first, then set on the next frame: a live region whose text is
+  // replaced in the same frame it appears is often never announced, and
+  // identical repeated messages must announce again.
+  srAnnouncer.textContent = "";
+  requestAnimationFrame(() => { srAnnouncer.textContent = msg; });
+}
+const syncBanners = new Map();
+function renderSyncBanners() {
+  if (!syncBannersEl) return;
+  syncBannersEl.innerHTML = "";
+  for (const [id, banner] of syncBanners) {
+    const box = document.createElement("div");
+    box.className = "sync-banner";
+    box.dataset.bannerId = id;
+    const text = document.createElement("p");
+    text.textContent = banner.text;
+    box.appendChild(text);
+    if (banner.actions && banner.actions.length) {
+      const row = document.createElement("div");
+      row.className = "sync-banner-actions";
+      for (const action of banner.actions) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-ghost btn-tiny";
+        btn.textContent = action.label;
+        btn.addEventListener("click", action.handler);
+        row.appendChild(btn);
+      }
+      box.appendChild(row);
+    }
+    syncBannersEl.appendChild(box);
+  }
+}
+function showSyncBanner(id, text, actions) {
+  const isNew = !syncBanners.has(id) || syncBanners.get(id).text !== text;
+  syncBanners.set(id, { text, actions: actions || [] });
+  renderSyncBanners();
+  if (isNew) announce(text);
+}
+function clearSyncBanner(id) {
+  if (syncBanners.delete(id)) renderSyncBanners();
+}
+function updateDraftStatus() {
+  if (!draftStatusEl) return;
+  let text = "";
+  let kind = "";
+  if (deletedElsewhere) {
+    text = "Autosave paused: data was deleted in another tab. Choose an option in the banner above — nothing here has been overwritten.";
+    kind = "warn";
+  } else if (externalDraftConflict) {
+    text = "Autosave paused: another tab saved a different draft. Choose an option in the banner above so neither draft is lost.";
+    kind = "warn";
+  } else if (corruptExternalKeys.size) {
+    text = "Saving paused for corrupted data from another tab. Choose an option in the banner above.";
+    kind = "warn";
+  } else if (persistFailed) {
+    text = "Draft could not be autosaved (storage full or blocked). Export a backup to keep your work.";
+    kind = "warn";
+  } else if (typeof storage !== "undefined" && storage && !storage.persistent) {
+    text = "Browser storage is blocked: this session only. Export a backup before closing.";
+    kind = "warn";
+  }
+  draftStatusEl.textContent = text;
+  if (kind) draftStatusEl.dataset.kind = kind;
+  else delete draftStatusEl.dataset.kind;
+}
 function toast(msg, action) {
+  announce(msg);
   clearTimeout(toastExitTimer);
   toastExitTimer = 0;
   toastEl.classList.remove("closing");
@@ -157,14 +237,28 @@ toastAction.addEventListener("click", () => {
 /* ---------- Storage ---------- */
 let storageWarningShown = false;
 const corruptDataKeys = [];
+const corruptBackupFailedKeys = [];
+function browserStorage() {
+  try {
+    const candidate = window.localStorage;
+    candidate.getItem("promptforge.probe");
+    return candidate;
+  } catch {
+    return null; // blocked storage: core falls back to session memory
+  }
+}
 const storage = Core.createSafeStorage(
-  window.localStorage,
-  (error, key) => {
+  browserStorage(),
+  (error, key, info) => {
     if (error instanceof SyntaxError) {
-      // Corrupt JSON was quarantined by core.js. Defer the notice to
-      // the end of init() so it is not overwritten by boot rendering,
+      // Corrupt JSON quarantine was attempted by core.js; record whether
+      // the backup write actually succeeded so the notice never claims a
+      // backup that does not exist. Defer the notice to the end of init()
       // and never describe corruption as "storage full".
       if (key && !corruptDataKeys.includes(key)) corruptDataKeys.push(key);
+      if (key && info && !info.quarantined && !corruptBackupFailedKeys.includes(key)) {
+        corruptBackupFailedKeys.push(key);
+      }
       return;
     }
     if (!storageWarningShown) {
@@ -191,8 +285,111 @@ function timeAgo(ts) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+function storedEpoch() {
+  return storage.persistent ? storage.loadText("promptforge.dataEpoch", null) : dataEpoch;
+}
+function hasAnyLocalWork() {
+  return Boolean(library.length || history.length || hasUnsavedWork() ||
+    draft.title.trim() || draft.template.trim());
+}
+function enterDeletedElsewhere() {
+  if (deletedElsewhere) return;
+  deletedElsewhere = true;
+  persistFailed = true;
+  updateDraftStatus();
+  showSyncBanner(
+    "deleted-elsewhere",
+    "All PromptForge data was deleted in another tab. This tab still shows its copy, but saving is paused so deleted data is not silently brought back. Keep this tab's work to restore it, or discard it to match the deletion.",
+    [
+      { label: "Keep this tab's work", handler: keepWorkAfterDeleteElsewhere },
+      { label: "Discard this tab's work", handler: discardAfterDeleteElsewhere },
+    ]
+  );
+}
+function keepWorkAfterDeleteElsewhere() {
+  dataEpoch = storedEpoch();
+  deletedElsewhere = false;
+  clearSyncBanner("deleted-elsewhere");
+  const okLibrary = storage.save("promptforge.library", library);
+  const okHistory = storage.save("promptforge.history", history);
+  suppressDraftPersist = false;
+  const okDraft = persistDraft();
+  updateDraftStatus();
+  toast(okLibrary && okHistory && okDraft
+    ? "This tab's work was kept and saved again ✓"
+    : "Some of this tab's work could not be saved — export a backup ⚠️");
+}
+function discardAfterDeleteElsewhere() {
+  dataEpoch = storedEpoch();
+  deletedElsewhere = false;
+  clearSyncBanner("deleted-elsewhere");
+  reloadFromStorage();
+  toast("This tab now matches the other tab ✓");
+}
+function guardDataWrite(key) {
+  if (key === "promptforge.dataEpoch") return true;
+  if (deletedElsewhere) { updateDraftStatus(); return false; }
+  const epoch = storedEpoch();
+  if (epoch !== null && epoch !== dataEpoch) {
+    // A stale tab (missed/slept through the storage event) must not
+    // resurrect data another tab deleted.
+    if (hasAnyLocalWork()) { enterDeletedElsewhere(); return false; }
+    dataEpoch = epoch;
+  }
+  if (corruptExternalKeys.has(key)) { updateDraftStatus(); return false; }
+  return true;
+}
 function saveJSON(key, value) {
+  if (!guardDataWrite(key)) return false;
   return storage.save(key, value);
+}
+function handleCorruptExternal(key, raw) {
+  if (raw !== undefined && raw !== null) storage.quarantine(key, String(raw));
+  corruptExternalKeys.add(key);
+  const names = {
+    "promptforge.library": "library",
+    "promptforge.history": "recent copies",
+    "promptforge.draft": "draft",
+    "promptforge.entitlement": "Pro state",
+    "promptforge.theme": "theme",
+  };
+  showSyncBanner(
+    `corrupt-${key}`,
+    `Saved ${names[key] || key} data from another tab was corrupted or invalid, so it was not adopted and saving that data here is paused instead of overwriting it silently. Reload the stored data, or keep this tab's version.`,
+    [
+      { label: "Reload stored data", handler: () => {
+          corruptExternalKeys.delete(key);
+          clearSyncBanner(`corrupt-${key}`);
+          reloadFromStorage();
+          updateDraftStatus();
+        } },
+      { label: "Keep this tab's version", handler: () => {
+          corruptExternalKeys.delete(key);
+          clearSyncBanner(`corrupt-${key}`);
+          if (key === "promptforge.library") saveJSON(key, library);
+          else if (key === "promptforge.history") saveJSON(key, history);
+          else if (key === "promptforge.draft") persistDraft();
+          updateDraftStatus();
+          toast("This tab's version was kept ✓");
+        } },
+    ]
+  );
+  updateDraftStatus();
+  refreshRecoveryPanel();
+}
+function freshLibrary() {
+  if (!guardDataWrite("promptforge.library")) return null;
+  const raw = storage.load("promptforge.library", []);
+  if (!Array.isArray(raw)) { handleCorruptExternal("promptforge.library", JSON.stringify(raw)); return null; }
+  // Re-read before every mutation: applying a change to a stale
+  // in-memory array would overwrite another tab's newer library.
+  return Core.validateLibrary(raw, uid);
+}
+function freshHistory() {
+  if (!guardDataWrite("promptforge.history")) return null;
+  const raw = storage.load("promptforge.history", []);
+  if (!Array.isArray(raw)) { handleCorruptExternal("promptforge.history", JSON.stringify(raw)); return null; }
+  return Core.validateHistory(raw);
 }
 
 /* ---------- Navigation / browser history ---------- */
@@ -271,11 +468,12 @@ function confirmDiscard() {
 
 function persistDraft() {
   if (suppressDraftPersist) return true;
-  if (externalDraftConflict) {
-    // Another tab saved a different draft. Do not silently clobber it:
-    // autosave pauses until the user loads that draft (toast action)
-    // or deliberately keeps editing in this tab.
+  if (externalDraftConflict || deletedElsewhere || corruptExternalKeys.has("promptforge.draft")) {
+    // Another tab saved a different draft (or deleted/corrupted data).
+    // Autosave pauses visibly until the user chooses in the banner;
+    // typing alone never resolves the conflict by overwriting.
     persistFailed = true;
+    updateDraftStatus();
     return false;
   }
   const ok = saveJSON("promptforge.draft", {
@@ -288,6 +486,7 @@ function persistDraft() {
     dirty,
   });
   persistFailed = !ok;
+  updateDraftStatus();
   return ok;
 }
 
@@ -331,7 +530,12 @@ function loadIntoEditor(prompt, options) {
   tagsInput.value = Core.formatTags(draft.tags);
   templateText.value = draft.template;
   dirty = Boolean(opts.dirty);
+  externalDraftConflict = false;
+  pendingOtherDraft = null;
+  clearSyncBanner("draft-conflict");
   comparedVersionId = null;
+  comparedVersion = null;
+  clearTimeout(diffRefreshTimer);
   if (diffView) { clearTimeout(diffExitTimer); diffView.classList.remove("closing"); diffView.hidden = true; }
   renderVars(true);
   schedulePreview();
@@ -341,8 +545,7 @@ function loadIntoEditor(prompt, options) {
 }
 
 function onEditorInput() {
-  suppressDraftPersist = false;
-  externalDraftConflict = false;
+  if (!deletedElsewhere) suppressDraftPersist = false;
   draft.title = titleInput.value;
   draft.template = templateText.value;
   draft.tags = Core.parseTags(tagsInput.value);
@@ -351,6 +554,8 @@ function onEditorInput() {
   renderVars();
   schedulePreview();
   schedulePersistDraft();
+  scheduleDiffRefresh();
+  updateDraftStatus();
 }
 
 let lastVarsTemplate = null;
@@ -404,16 +609,14 @@ function renderVars(force) {
       if (kind === "textarea") input.rows = 3;
       else if (kind === "input") input.type = "text";
       input.addEventListener("input", () => {
-        suppressDraftPersist = false;
-        externalDraftConflict = false;
+        if (!deletedElsewhere) suppressDraftPersist = false;
         values[name] = input.value;
         dirty = true;
         schedulePreview();
         schedulePersistDraft();
       });
       input.addEventListener("change", () => {
-        suppressDraftPersist = false;
-        externalDraftConflict = false;
+        if (!deletedElsewhere) suppressDraftPersist = false;
         values[name] = input.value;
         dirty = true;
         schedulePreview();
@@ -571,6 +774,8 @@ async function copyPrompt() {
     return;
   }
 
+  const fresh = freshHistory();
+  if (fresh) history = fresh;
   history.unshift({
     title: draft.title || "Untitled",
     template: draft.template,
@@ -674,6 +879,7 @@ function renderVersions() {
   versionCount.textContent = versions.length ? String(versions.length) : "";
   versionList.innerHTML = "";
   if (!prompt) {
+    if (comparedVersionId) closeDiff(false);
     versionNote.textContent = "Save this prompt first. Later edits keep each previous saved version here (up to 20) for compare and restore.";
     return;
   }
@@ -706,6 +912,7 @@ function renderVersions() {
     compare.type = "button";
     compare.className = "btn btn-ghost btn-tiny";
     compare.textContent = "Compare";
+    compare.dataset.versionId = version.id;
     compare.setAttribute("aria-label", `Compare version ${versions.length - index} of ${prompt.title} with current editor text`);
     compare.addEventListener("click", () => showVersionDiff(version));
     const restore = document.createElement("button");
@@ -721,17 +928,43 @@ function renderVersions() {
   versionList.appendChild(fragment);
 }
 
-function closeDiff() {
+function closeDiff(returnFocus) {
+  const versionId = comparedVersionId;
   comparedVersionId = null;
+  comparedVersion = null;
+  clearTimeout(diffRefreshTimer);
   if (diffView.hidden) return;
   clearTimeout(diffExitTimer);
   diffExitTimer = exitThenHide(diffView, 180, () => { diffView.hidden = true; });
+  if (returnFocus !== false) {
+    // Focus must not fall to <body> when the Close button hides.
+    const target =
+      (versionId && versionList.querySelector(`[data-version-id="${CSS.escape(versionId)}"]`)) ||
+      versionList.querySelector("button") ||
+      $("version-heading");
+    if (target) target.focus();
+  }
+}
+function scheduleDiffRefresh() {
+  if (!comparedVersion || diffView.hidden) return;
+  // The heading says "current editor", so the diff must track edits:
+  // mark it updating immediately and recompute shortly after typing.
+  if (!diffHeading.textContent.includes("updating")) {
+    diffHeading.textContent = `${diffHeading.textContent} (updating…)`;
+  }
+  clearTimeout(diffRefreshTimer);
+  diffRefreshTimer = setTimeout(() => {
+    diffRefreshTimer = 0;
+    if (comparedVersion && !diffView.hidden) showVersionDiff(comparedVersion, { keepScroll: true });
+  }, 250);
 }
 
-function showVersionDiff(version) {
+function showVersionDiff(version, options) {
+  const opts = options || {};
   clearTimeout(diffExitTimer);
   diffView.classList.remove("closing");
   comparedVersionId = version.id;
+  comparedVersion = version;
   const lines = Core.diffLines(version.template, draft.template);
   const stats = Core.diffStats(lines);
   diffHeading.textContent = `Compare: “${version.title}” (${formatVersionDate(version.savedAt)}) → current editor`;
@@ -763,12 +996,18 @@ function showVersionDiff(version) {
   }
   diffLinesEl.appendChild(fragment);
   diffView.hidden = false;
-  diffView.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+  if (!opts.keepScroll) {
+    diffView.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+    announce(`Compare open. ${diffSummary.textContent}`);
+  }
 }
 
 function restorePromptVersion(versionId) {
+  const fresh = freshLibrary();
+  if (!fresh) return;
+  library = fresh;
   const prompt = currentSavedPrompt();
-  if (!prompt) return;
+  if (!prompt) { renderLibrary(); renderVersions(); return; }
   if (!confirmDiscard()) return;
   const version = Core.validateVersions(prompt.versions, uid, prompt).find((item) => item.id === versionId);
   if (!version) {
@@ -782,7 +1021,7 @@ function restorePromptVersion(versionId) {
     toast("Restore could not be prepared ⚠️");
     return;
   }
-  const previousLibrary = library;
+  const previousPrompt = prompt;
   const nextLibrary = library.map((item) => (item.id === prompt.id ? restored : item));
   if (!saveJSON("promptforge.library", nextLibrary)) {
     toast("Restore was not saved — local storage is unavailable or full ⚠️");
@@ -795,11 +1034,14 @@ function restorePromptVersion(versionId) {
   toast("Version restored ✓", {
     label: "Undo",
     handler: () => {
-      if (!saveJSON("promptforge.library", previousLibrary)) {
+      const current = freshLibrary();
+      if (!current) return;
+      const reverted = current.map((item) => (item.id === prompt.id ? previousPrompt : item));
+      if (!saveJSON("promptforge.library", reverted)) {
         toast("Undo could not be saved ⚠️");
         return;
       }
-      library = previousLibrary;
+      library = reverted;
       const original = library.find((item) => item.id === prompt.id);
       if (original) loadIntoEditor(original, { keepId: true, values: keptValues });
       toast("Restore undone ✓");
@@ -817,6 +1059,9 @@ function saveToLibrary() {
     return;
   }
 
+  const fresh = freshLibrary();
+  if (!fresh) { toast("Save paused — resolve the banner above first ⚠️"); return; }
+  library = fresh;
   const existing = library.find((prompt) => prompt.id === editingId);
   if (!existing && library.length >= Core.LIMITS.libraryEntries) {
     toast(`Library is full (maximum ${Core.LIMITS.libraryEntries.toLocaleString("en-US")} prompts). Export a backup and delete some prompts ⚠️`);
@@ -866,11 +1111,16 @@ function saveToLibrary() {
 }
 
 function duplicateCurrent() {
+  draft.tags = Core.parseTags(tagsInput.value);
+  draft.icon = iconInput.value.trim();
   const check = Core.validatePromptInput({ title: draft.title, template: draft.template });
   if (!check.ok) {
     toast(`${check.error} ⚠️`);
     return;
   }
+  const fresh = freshLibrary();
+  if (!fresh) { toast("Save copy paused — resolve the banner above first ⚠️"); return; }
+  library = fresh;
   if (library.length >= Core.LIMITS.libraryEntries) {
     toast("Library is full — export a backup and delete some prompts ⚠️");
     return;
@@ -893,13 +1143,28 @@ function duplicateCurrent() {
     return;
   }
   library = nextLibrary;
+  // Save-copy is Save-As: the editor now edits the copy, linked and
+  // clean, instead of leaving a dirty draft still tied to the original.
+  editingId = copy.id;
+  draft.title = copy.title;
+  draft.tags = [...copy.tags];
+  draft.icon = copy.icon;
+  titleInput.value = copy.title;
+  tagsInput.value = Core.formatTags(copy.tags);
+  iconInput.value = copy.icon;
+  dirty = false;
+  persistDraft();
   renderLibrary();
-  toast(`Duplicated as “${copy.title}” ⧉`);
+  renderVersions();
+  toast(`Saved copy “${copy.title}” — now editing the copy ⧉`);
 }
 
 function duplicatePromptById(id) {
+  const fresh = freshLibrary();
+  if (!fresh) return;
+  library = fresh;
   const prompt = library.find((item) => item.id === id);
-  if (!prompt) return;
+  if (!prompt) { renderLibrary(); toast("That prompt is no longer in the library ⚠️"); return; }
   if (library.length >= Core.LIMITS.libraryEntries) {
     toast("Library is full — export a backup and delete some prompts ⚠️");
     return;
@@ -917,6 +1182,10 @@ function duplicatePromptById(id) {
 }
 
 function toggleFavorite(id) {
+  const fresh = freshLibrary();
+  if (!fresh) return;
+  library = fresh;
+  if (!library.some((prompt) => prompt.id === id)) { renderLibrary(); return; }
   const nextLibrary = library.map((prompt) =>
     prompt.id === id ? { ...prompt, favorite: !prompt.favorite } : prompt
   );
@@ -930,6 +1199,9 @@ function toggleFavorite(id) {
 }
 
 function deletePrompt(id) {
+  const fresh = freshLibrary();
+  if (!fresh) return;
+  library = fresh;
   const index = library.findIndex((item) => item.id === id);
   const prompt = library[index];
   if (!prompt || !confirm(`Delete “${prompt.title}” from your library?`)) return;
@@ -939,25 +1211,51 @@ function deletePrompt(id) {
     return;
   }
   library = nextLibrary;
-  if (editingId === id) editingId = null;
+  const wasEditing = editingId === id;
+  if (wasEditing) {
+    // The editor text stays, but as an explicitly unsaved draft: it must
+    // never look saved while its library entry is gone.
+    editingId = null;
+    dirty = true;
+    closeDiff(false);
+  }
   renderLibrary();
   renderVersions();
   persistDraft();
-  toast(`Deleted “${prompt.title}” 🗑️`, {
-    label: "Undo",
-    handler: () => {
-      const restored = [...library];
-      restored.splice(Math.min(index, restored.length), 0, prompt);
-      if (!saveJSON("promptforge.library", restored)) {
-        toast("Undo could not be saved ⚠️");
-        return;
-      }
-      library = restored;
-      renderLibrary({ focusId: prompt.id, focusKind: "open" });
-      renderVersions();
-      toast("Delete undone ✓");
-    },
-  });
+  // Focus lands on the next prompt (or New Prompt), never on <body>.
+  const openButtons = [...myList.querySelectorAll('[data-focus-kind="open"]')];
+  const focusTarget = openButtons[Math.min(index, openButtons.length - 1)] || $("new-prompt-btn");
+  if (focusTarget) focusTarget.focus();
+  toast(
+    wasEditing
+      ? `Deleted “${prompt.title}” — its text remains in the editor as an unsaved draft 🗑️`
+      : `Deleted “${prompt.title}” 🗑️`,
+    {
+      label: "Undo",
+      handler: () => {
+        const current = freshLibrary();
+        if (!current) return;
+        if (current.some((item) => item.id === prompt.id)) { library = current; renderLibrary(); return; }
+        const restored = [...current];
+        restored.splice(Math.min(index, restored.length), 0, prompt);
+        if (!saveJSON("promptforge.library", restored)) {
+          toast("Undo could not be saved ⚠️");
+          return;
+        }
+        library = restored;
+        if (wasEditing && !editingId &&
+            Core.contentFingerprint({ title: draft.title, template: draft.template, tags: draft.tags, icon: draft.icon }) ===
+            Core.contentFingerprint(prompt)) {
+          editingId = prompt.id;
+          dirty = false;
+          persistDraft();
+        }
+        renderLibrary({ focusId: prompt.id, focusKind: "open" });
+        renderVersions();
+        toast("Delete undone ✓");
+      },
+    }
+  );
 }
 
 function newPrompt() {
@@ -994,21 +1292,23 @@ function makeListItem(prompt, isMine, enterIndex) {
   text.appendChild(name);
 
   const tags = Core.sanitizeTags(prompt.tags);
+  let tagLine = null;
   if (tags.length) {
-    const tagLine = document.createElement("span");
+    tagLine = document.createElement("div");
     tagLine.className = "lib-tags";
     for (const tag of tags) {
-      const chip = document.createElement("span");
+      const chip = document.createElement("button");
+      chip.type = "button";
       chip.className = "tag-chip" + (tagFilter && tag.toLowerCase() === tagFilter.toLowerCase() ? " tag-chip-active" : "");
       chip.textContent = tag;
       chip.title = `Filter by tag “${tag}”`;
-      chip.addEventListener("click", (event) => {
-        event.stopPropagation();
+      chip.setAttribute("aria-label", `Filter library by tag ${tag}`);
+      chip.setAttribute("aria-pressed", String(Boolean(tagFilter && tag.toLowerCase() === tagFilter.toLowerCase())));
+      chip.addEventListener("click", () => {
         setTagFilter(tagFilter.toLowerCase() === tag.toLowerCase() ? "" : tag);
       });
       tagLine.appendChild(chip);
     }
-    text.appendChild(tagLine);
   }
 
   const versionTotal = Array.isArray(prompt.versions) ? prompt.versions.length : 0;
@@ -1034,7 +1334,11 @@ function makeListItem(prompt, isMine, enterIndex) {
     }
     focusPanel("editor-panel");
   });
-  li.appendChild(open);
+  const mainRow = document.createElement("div");
+  mainRow.className = "lib-main";
+  mainRow.appendChild(open);
+  li.appendChild(mainRow);
+  if (tagLine) li.appendChild(tagLine);
 
   if (isMine) {
     const fav = document.createElement("button");
@@ -1068,7 +1372,7 @@ function makeListItem(prompt, isMine, enterIndex) {
     del.setAttribute("aria-label", `Delete ${prompt.title}`);
     del.addEventListener("click", () => deletePrompt(prompt.id));
 
-    li.append(fav, dup, del);
+    mainRow.append(fav, dup, del);
   }
 
   return li;
@@ -1220,7 +1524,9 @@ function importLibrary(file) {
       return;
     }
 
-    const result = Core.parseLibraryImport(data, library, uid);
+    const fresh = freshLibrary();
+    if (!fresh) { toast("Import paused — resolve the banner above first ⚠️"); return; }
+    const result = Core.parseLibraryImport(data, fresh, uid);
     if (!result.ok) {
       toast(`${result.error} ⚠️`);
       return;
@@ -1246,7 +1552,10 @@ function importLibrary(file) {
 }
 
 function clearHistory() {
-  if (!history.length) {
+  const fresh = freshHistory();
+  if (!fresh) return;
+  history = fresh;
+  if (!history.length) { renderHistory();
     toast("Recent-copy history is already empty");
     return;
   }
@@ -1260,25 +1569,102 @@ function clearHistory() {
   toast("History cleared ✓");
 }
 
+function refreshRecoveryPanel() {
+  if (!recoveryPanel || !recoveryList) return;
+  const keys = storage.listKeys("promptforge.")
+    .filter((key) => key.includes(".corrupt-backup"))
+    .sort();
+  recoveryPanel.hidden = keys.length === 0;
+  recoveryList.innerHTML = "";
+  for (const key of keys) {
+    const item = document.createElement("li");
+    item.className = "recovery-item";
+    const label = document.createElement("span");
+    label.textContent = key.replace("promptforge.", "").replace(".corrupt-backup", " (quarantined copy)");
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "btn btn-ghost btn-tiny";
+    download.textContent = "Download";
+    download.setAttribute("aria-label", `Download quarantined data ${key}`);
+    download.addEventListener("click", () => {
+      const raw = storage.loadText(key, "");
+      downloadBlob(new Blob([raw], { type: "text/plain;charset=utf-8" }),
+        `${key.replace(/[^\w.-]+/g, "-")}.txt`);
+      toast("Quarantined data downloaded — inspect it before trusting any of it ⬇");
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-ghost btn-tiny";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete quarantined data ${key}`);
+    remove.addEventListener("click", () => {
+      if (!confirm("Delete this quarantined copy permanently?")) return;
+      if (!storage.remove(key)) { toast("Quarantined copy could not be deleted ⚠️"); return; }
+      refreshRecoveryPanel();
+      const next = recoveryList.querySelector("button") || $("export-btn");
+      if (next) next.focus();
+      toast("Quarantined copy deleted ✓");
+    });
+    item.append(label, download, remove);
+    recoveryList.appendChild(item);
+  }
+}
+
+function reloadFromStorage() {
+  const rawLibrary = storage.load("promptforge.library", []);
+  library = Array.isArray(rawLibrary) ? Core.validateLibrary(rawLibrary, uid) : [];
+  const rawHistory = storage.load("promptforge.history", []);
+  history = Array.isArray(rawHistory) ? Core.validateHistory(rawHistory) : [];
+  const saved = Core.validateDraft(storage.load("promptforge.draft", null), library);
+  suppressDraftPersist = false;
+  if (saved) {
+    loadIntoEditor(
+      { id: saved.editingId, title: saved.title, template: saved.template, tags: saved.tags, icon: saved.icon },
+      { keepId: true, values: saved.values, dirty: saved.dirty }
+    );
+  } else {
+    loadIntoEditor({ title: "", template: "", tags: [], icon: "" }, { values: {} });
+  }
+  entitlement = Core.validateEntitlementState(storage.load("promptforge.entitlement", null));
+  renderProSection();
+  applyTheme(storage.loadText("promptforge.theme", "dark"), false);
+  renderLibrary();
+  renderHistory();
+  refreshRecoveryPanel();
+  updateDraftStatus();
+}
+
 function deleteAllData() {
-  if (!confirm("Delete your library, draft, recent-copy history, theme, and Pro state from this browser? This cannot be undone.")) return;
+  if (!confirm("Delete your library, draft, recent-copy history, theme, quarantined copies, and Pro state from this browser? Other open PromptForge tabs will pause instead of bringing the data back. A small deletion marker is kept for that protection. This cannot be undone.")) return;
   // Cancel pending timers first so a debounced draft save cannot recreate
   // data after deletion, and suppress draft persistence until new input.
   clearTimeout(persistTimer);
   persistTimer = 0;
   suppressDraftPersist = true;
-  const keys = [
-    "promptforge.library",
-    "promptforge.history",
-    "promptforge.draft",
-    "promptforge.theme",
-    "promptforge.library.corrupt-backup",
-    "promptforge.history.corrupt-backup",
-    "promptforge.draft.corrupt-backup",
-    "promptforge.entitlement",
-    "promptforge.entitlement.corrupt-backup",
-  ];
+  // Write the deletion epoch first: other tabs enter their paused
+  // "deleted elsewhere" state before the individual keys disappear, so
+  // they neither lose unsaved work silently nor resurrect deleted data.
+  const epoch = `${Date.now().toString(36)}-${uid()}`;
+  dataEpoch = epoch;
+  const epochOk = storage.saveText("promptforge.dataEpoch", epoch);
+  const keys = storage.listKeys("promptforge.")
+    .filter((key) => key !== "promptforge.dataEpoch");
+  for (const key of [
+    "promptforge.library", "promptforge.history", "promptforge.draft",
+    "promptforge.theme", "promptforge.entitlement",
+  ]) {
+    if (!keys.includes(key)) keys.push(key);
+  }
   const results = keys.map((key) => storage.remove(key));
+  deletedElsewhere = false;
+  externalDraftConflict = false;
+  pendingOtherDraft = null;
+  corruptExternalKeys.clear();
+  corruptDataKeys.length = 0;
+  corruptBackupFailedKeys.length = 0;
+  for (const id of [...syncBanners.keys()]) {
+    if (id !== "storage-blocked") clearSyncBanner(id);
+  }
   library = [];
   history = [];
   searchQuery = "";
@@ -1296,7 +1682,11 @@ function deleteAllData() {
   applyTheme("dark", false);
   renderLibrary();
   renderHistory();
-  toast(results.every(Boolean) ? "All local PromptForge data deleted ✓" : "Some local data could not be deleted ⚠️");
+  refreshRecoveryPanel();
+  updateDraftStatus();
+  toast(results.every(Boolean) && epochOk
+    ? "All local PromptForge data deleted ✓"
+    : "Some local data could not be deleted — check browser storage settings ⚠️");
 }
 
 
@@ -1319,9 +1709,9 @@ function renderProSection() {
   proStatusPill.dataset.status = entitlement.status;
   const details = {
     free: "Free plan — no Pro entitlement on this device. Every current feature is free.",
-    active: `Pro is active on this device (verified ${new Date(entitlement.verifiedAt).toLocaleDateString("en-US")}).`,
+    active: "Pro is active on this device.",
     expired: "The Pro entitlement on this device has expired, so the free plan applies. Your library and data are unaffected.",
-    invalid: "Stored Pro state on this device was not valid and was ignored. The free plan applies; every current feature is free.",
+    invalid: "Stored Pro state on this device could not be verified and was ignored — editing local storage cannot activate Pro. The free plan applies; every current feature is free.",
   };
   proEntitlementStatus.textContent = details[entitlement.status] || details.free;
   licenseRemoveBtn.hidden = entitlement.status === "free";
@@ -1347,6 +1737,7 @@ function checkLicenseKey() {
 }
 
 function removeProState() {
+  if (!guardDataWrite("promptforge.entitlement")) return;
   if (!storage.remove("promptforge.entitlement")) {
     toast("Pro state could not be removed — local storage is unavailable ⚠️");
     return;
@@ -1362,7 +1753,9 @@ function applyTheme(theme, persist) {
   const next = theme === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
   themeIcon.textContent = next === "dark" ? "☀️" : "🌙";
-  if (persist !== false) storage.saveText("promptforge.theme", next);
+  if (persist !== false && guardDataWrite("promptforge.theme")) {
+    storage.saveText("promptforge.theme", next);
+  }
 }
 
 function toggleTheme() {
@@ -1450,7 +1843,12 @@ $("menu-new-prompt").addEventListener("click", () => {
 $("menu-guide").addEventListener("click", () => {
   setMenuOpen(false);
   const guideButton = document.querySelector(".arj-guide-button");
-  if (guideButton) guideButton.click();
+  if (guideButton) {
+    // Focus the Guide button first so the dialog returns focus there,
+    // not to a now-hidden menu item.
+    guideButton.focus();
+    guideButton.click();
+  }
 });
 document.querySelectorAll("[data-nav-target]").forEach((link) => {
   link.addEventListener("click", (event) => {
@@ -1486,6 +1884,8 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  // App shortcuts never fire behind the modal guide dialog.
+  if (document.querySelector(".arj-guide-backdrop")) return;
   const mod = event.ctrlKey || event.metaKey;
   if (mod && event.key === "Enter") {
     event.preventDefault();
@@ -1556,7 +1956,7 @@ window.addEventListener("beforeunload", (event) => {
   persistDraft();
   // The draft is autosaved, so only warn when that save actually failed
   // (for example storage quota) and closing would really lose work.
-  if (dirty && persistFailed && hasUnsavedWork()) {
+  if ((dirty || deletedElsewhere || externalDraftConflict) && persistFailed && hasUnsavedWork()) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -1573,26 +1973,81 @@ document.addEventListener("visibilitychange", () => {
  * draft is adopted only when this tab has no unsaved work, otherwise
  * the user chooses via the toast and autosave pauses meanwhile. */
 window.addEventListener("storage", (event) => {
-  if (!event.key) return;
+  if (!event.key) {
+    // localStorage.clear() in another tab.
+    if (hasAnyLocalWork()) enterDeletedElsewhere();
+    else reloadFromStorage();
+    return;
+  }
+  if (event.key === "promptforge.dataEpoch") {
+    if (event.newValue && event.newValue !== dataEpoch) {
+      if (hasAnyLocalWork()) enterDeletedElsewhere();
+      else { dataEpoch = event.newValue; reloadFromStorage(); }
+    }
+    return;
+  }
+  if (!event.key.startsWith("promptforge.")) return;
+  if (deletedElsewhere) return; // preserve this tab's copy for the user's choice
+  if (event.key.includes(".corrupt-backup")) { refreshRecoveryPanel(); return; }
   let parsed = null;
   if (event.newValue !== null) {
-    try { parsed = JSON.parse(event.newValue); } catch { return; }
+    if (event.key === "promptforge.theme") {
+      if (event.newValue === "dark" || event.newValue === "light") {
+        applyTheme(event.newValue, false);
+      } else {
+        handleCorruptExternal(event.key, event.newValue);
+      }
+      return;
+    }
+    try { parsed = JSON.parse(event.newValue); } catch {
+      // Corrupt cross-tab data is surfaced and quarantined, never ignored
+      // while this tab keeps overwriting from stale memory.
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
   }
   if (event.key === "promptforge.library") {
+    if (event.newValue !== null && !Array.isArray(parsed)) {
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
+    const wasEditing = editingId;
     library = Core.validateLibrary(parsed || [], uid);
+    if (wasEditing && !library.some((prompt) => prompt.id === wasEditing)) {
+      editingId = null;
+      if (draft.title.trim() || draft.template.trim()) dirty = true;
+      closeDiff(false);
+      toast("The prompt you were editing was deleted in another tab — its text remains here as an unsaved draft ⚠️");
+    } else {
+      toast("Library updated in another tab ✓");
+    }
     renderLibrary();
     renderVersions();
-    toast("Library updated in another tab ✓");
+    persistDraft();
   } else if (event.key === "promptforge.history") {
+    if (event.newValue !== null && !Array.isArray(parsed)) {
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
     history = Core.validateHistory(parsed || []);
     renderHistory();
-  } else if (event.key === "promptforge.theme") {
-    applyTheme(event.newValue || "dark", false);
   } else if (event.key === "promptforge.entitlement") {
+    if (event.newValue !== null && !Core.isPlainObject(parsed)) {
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
     entitlement = Core.validateEntitlementState(parsed);
     renderProSection();
   } else if (event.key === "promptforge.draft") {
+    if (event.newValue !== null && !Core.isPlainObject(parsed)) {
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
     const saved = parsed ? Core.validateDraft(parsed, library) : null;
+    if (parsed && !saved) {
+      handleCorruptExternal(event.key, event.newValue);
+      return;
+    }
     const incoming = saved
       ? { editingId: saved.editingId, title: saved.title, template: saved.template,
           tags: saved.tags, icon: saved.icon, values: saved.values, dirty: saved.dirty }
@@ -1602,31 +2057,58 @@ window.addEventListener("storage", (event) => {
     if (JSON.stringify(incoming) === JSON.stringify(current)) return;
     const adopt = () => {
       externalDraftConflict = false;
+      pendingOtherDraft = null;
+      clearSyncBanner("draft-conflict");
       suppressDraftPersist = false;
       loadIntoEditor(
         { id: incoming.editingId, title: incoming.title, template: incoming.template,
           tags: incoming.tags, icon: incoming.icon },
         { keepId: true, values: incoming.values, dirty: incoming.dirty }
       );
+      updateDraftStatus();
     };
     if (!hasUnsavedWork()) {
       adopt();
       toast("Draft updated in another tab ✓");
     } else {
+      // Persistent banner, not a disappearing toast: autosave stays
+      // paused and visible until the user explicitly chooses. Typing
+      // does not resolve it.
       externalDraftConflict = true;
-      toast("Another tab saved a different draft. Autosave here is paused so neither draft is lost ⚠️",
-        { label: "Load other tab draft", handler: adopt });
+      pendingOtherDraft = incoming;
+      persistFailed = true;
+      showSyncBanner(
+        "draft-conflict",
+        "Another tab saved a different draft. Autosave here is paused so neither draft is lost. Load the other tab's draft, or keep this tab's draft and overwrite the other one.",
+        [
+          { label: "Load other tab draft", handler: adopt },
+          { label: "Keep this tab's draft", handler: () => {
+              externalDraftConflict = false;
+              pendingOtherDraft = null;
+              clearSyncBanner("draft-conflict");
+              suppressDraftPersist = false;
+              persistDraft();
+              toast("This tab's draft is now the saved draft ✓");
+            } },
+        ]
+      );
+      updateDraftStatus();
     }
   }
 });
 
 /* ---------- Boot ---------- */
 function quarantineInvalid(key, raw) {
-  try { storage.saveText(`${key}.corrupt-backup`, JSON.stringify(raw)); } catch { /* best effort */ }
+  const backupKey = storage.quarantine(key, JSON.stringify(raw));
   if (!corruptDataKeys.includes(key)) corruptDataKeys.push(key);
+  if (!backupKey && !corruptBackupFailedKeys.includes(key)) {
+    corruptBackupFailedKeys.push(key);
+  }
+  return backupKey;
 }
 
 function init() {
+  dataEpoch = storedEpoch();
   const rawLibrary = storage.load("promptforge.library", []);
   library = Core.validateLibrary(rawLibrary, uid);
   if (!Array.isArray(rawLibrary) || library.length < rawLibrary.length) {
@@ -1666,6 +2148,18 @@ function init() {
   renderLibrary();
   renderHistory({ animateCount: 6 });
   schedulePreview();
+  refreshRecoveryPanel();
+  if (!storage.persistent) {
+    showSyncBanner(
+      "storage-blocked",
+      "Browser storage is blocked, so PromptForge is running for this session only and nothing will be saved after you close it. Export a backup to keep your work, or allow site data/storage for this site and reload.",
+      [
+        { label: "Export backup", handler: exportLibrary },
+        { label: "Dismiss", handler: () => clearSyncBanner("storage-blocked") },
+      ]
+    );
+  }
+  updateDraftStatus();
   if (corruptDataKeys.length) {
     const names = {
       "promptforge.library": "library",
@@ -1674,7 +2168,15 @@ function init() {
       "promptforge.entitlement": "Pro state",
     };
     const labels = corruptDataKeys.map((key) => names[key] || key).join(", ");
-    toast(`Some saved data (${labels}) was corrupted or invalid. A quarantined backup copy was kept and PromptForge started safely ⚠️`);
+    const backupKept = corruptDataKeys.some((key) => !corruptBackupFailedKeys.includes(key));
+    const backupFailed = corruptBackupFailedKeys.length > 0;
+    toast(
+      `Some saved data (${labels}) was corrupted or invalid and PromptForge started safely. ` +
+      (backupKept ? "A quarantined copy is under Backup → Quarantined data, where you can download it. " : "") +
+      (backupFailed ? "A quarantined backup could not be kept because storage is full or blocked. " : "") +
+      "⚠️"
+    );
+    refreshRecoveryPanel();
   }
 
   if ("serviceWorker" in navigator && window.isSecureContext) {

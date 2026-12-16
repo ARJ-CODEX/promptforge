@@ -7,7 +7,7 @@
    single atomic add-all precache was all-or-nothing: one 404 meant no service
    worker at all and offline never worked). Bump CACHE_NAME whenever any
    shell file changes. */
-const CACHE_NAME = "promptforge-v7";
+const CACHE_NAME = "promptforge-v9";
 const REQUIRED_SHELL = [
   "./",
   "./index.html",
@@ -47,7 +47,14 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        // Only PromptForge caches are ours to delete. Other apps on the
+        // same origin (for example other A.R.J apps on GitHub Pages)
+        // keep their Cache Storage untouched.
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith("promptforge-") && key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -61,8 +68,11 @@ function offlineResponse() {
 }
 
 async function cachedIndex() {
-  return (await caches.match("./index.html", { ignoreSearch: true })) ||
-    (await caches.match("./", { ignoreSearch: true }));
+  // Match inside our own cache only: the global cache match searches every
+  // cache on the origin and could serve another app's index page.
+  const cache = await caches.open(CACHE_NAME);
+  return (await cache.match("./index.html", { ignoreSearch: true })) ||
+    (await cache.match("./", { ignoreSearch: true }));
 }
 
 self.addEventListener("fetch", (event) => {
@@ -97,7 +107,9 @@ self.addEventListener("fetch", (event) => {
   // Stale-while-revalidate for shell assets: instant offline loads, fresh
   // copies picked up in the background for the next visit.
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.match(request, { ignoreSearch: true }))
+      .then((cached) => {
       const network = fetch(request)
         .then((response) => {
           if (response.ok && response.type === "basic") {

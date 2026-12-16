@@ -187,7 +187,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v7/);
+  assert.match(sw, /promptforge-v9/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -486,7 +486,7 @@ test("entitlements: free is fully useful and planned Pro is always off", () => {
   assert.equal(Core.hasFeature(null, "no-such-feature"), false);
 });
 
-test("entitlement state validation: only verified, unexpired Pro is active", () => {
+test("entitlement state validation: stored Pro is unverifiable until verification is configured", () => {
   const now = 1_700_000_000_000;
   assert.equal(Core.validateEntitlementState(null, now).status, "free");
   assert.equal(Core.validateEntitlementState("pro", now).status, "free");
@@ -502,18 +502,28 @@ test("entitlement state validation: only verified, unexpired Pro is active", () 
     assert.equal(state.status, "invalid", JSON.stringify(forged));
     assert.equal(state.plan, "free");
   }
+  // Even a perfectly shaped hand-written record is forgeable in
+  // localStorage, so without configured verification it is invalid.
+  const forgedPerfect = Core.validateEntitlementState(
+    { plan: "pro", source: "license-server", verifiedAt: now - 1000, features: ["batch-tools"] },
+    now
+  );
+  assert.equal(forgedPerfect.status, "invalid");
+  assert.equal(forgedPerfect.plan, "free");
   const active = Core.validateEntitlementState(
     { plan: "pro", source: "license-server", verifiedAt: now - 1000, features: ["batch-tools", "bogus", "prompt-library"] },
-    now
+    now,
+    { verificationConfigured: true }
   );
   assert.equal(active.status, "active");
   assert.deepEqual(active.features, ["batch-tools"], "only known Pro features survive");
   // Planned features stay off even for active Pro until they ship.
-  assert.equal(Core.hasFeature(active, "batch-tools", now), false);
+  assert.equal(Core.hasFeature(active, "batch-tools", now, { verificationConfigured: true }), false);
   assert.equal(Core.hasFeature(active, "prompt-library", now), true);
   const expired = Core.validateEntitlementState(
     { plan: "pro", source: "license-server", verifiedAt: now - 2000, expiresAt: now - 1000 },
-    now
+    now,
+    { verificationConfigured: true }
   );
   assert.equal(expired.status, "expired");
   assert.equal(expired.plan, "free");
@@ -572,7 +582,7 @@ test("static contracts: Pro/Support section is clear, honest, and wired", async 
   assert.match(app, /planLicenseActivation/);
   assert.match(app, /validateEntitlementState\(storage\.load\("promptforge\.entitlement"/);
   assert.doesNotMatch(app, /saveJSON\("promptforge\.entitlement"|storage\.save\("promptforge\.entitlement"/);
-  assert.match(app, /"promptforge\.entitlement",\n    "promptforge\.entitlement\.corrupt-backup"/, "delete-all clears Pro state");
+  assert.match(app, /listKeys\("promptforge\."\)/, "delete-all clears every PromptForge key including Pro state");
   assert.match(css, /\.pro-panel \{/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(guideMd, /## Pro & Support/);
@@ -709,7 +719,95 @@ test("static contracts: tolerant precache, overflow hardening, multi-tab, corrup
   assert.match(app, /addEventListener\("storage"/);
   assert.match(app, /externalDraftConflict/);
   assert.match(app, /Load other tab draft/);
+  assert.match(app, /Keep this tab's draft/);
   assert.match(app, /corruptDataKeys/);
   assert.match(app, /quarantineInvalid\("promptforge\.library"/);
   assert.match(app, /was corrupted or invalid/);
+});
+
+test("safe storage: blocked storage falls back to session memory", () => {
+  const storage = Core.createSafeStorage(null, () => {}, () => {});
+  assert.equal(storage.persistent, false);
+  assert.equal(storage.save("k", { a: 1 }), true);
+  assert.deepEqual(storage.load("k", null), { a: 1 });
+  assert.deepEqual(storage.listKeys(""), ["k"]);
+  assert.equal(storage.remove("k"), true);
+  assert.equal(storage.load("k", "fallback"), "fallback");
+});
+
+test("safe storage: quarantine failure is reported, earlier copies kept", () => {
+  const backing = new Map([["promptforge.library", "{broken"]]);
+  const reports = [];
+  const full = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: () => { throw new Error("quota"); },
+    removeItem: (k) => backing.delete(k),
+  };
+  const storage = Core.createSafeStorage(full, (e, k, info) => reports.push(info), () => {});
+  assert.deepEqual(storage.load("promptforge.library", []), []);
+  assert.equal(reports[0].quarantined, false, "failed backup write must not claim success");
+
+  const backing2 = new Map([
+    ["promptforge.library", "{new broken"],
+    ["promptforge.library.corrupt-backup", "{old broken"],
+  ]);
+  const ok = {
+    getItem: (k) => (backing2.has(k) ? backing2.get(k) : null),
+    setItem: (k, v) => backing2.set(k, v),
+    removeItem: (k) => backing2.delete(k),
+    get length() { return backing2.size; },
+    key: (i) => [...backing2.keys()][i],
+  };
+  const storage2 = Core.createSafeStorage(ok, () => {}, () => {});
+  storage2.load("promptforge.library", []);
+  assert.equal(backing2.get("promptforge.library.corrupt-backup"), "{old broken");
+  assert.equal(backing2.get("promptforge.library.corrupt-backup.2"), "{new broken");
+  assert.ok(storage2.listKeys("promptforge.").includes("promptforge.library.corrupt-backup.2"));
+});
+
+test("static contracts: second MiniMax pass (SW scope, banners, focus, sizes)", async () => {
+  const [html, app, css, sw, guideJs, guideMd] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../style.css", import.meta.url), "utf8"),
+    readFile(new URL("../sw.js", import.meta.url), "utf8"),
+    readFile(new URL("../guide.js", import.meta.url), "utf8"),
+    readFile(new URL("../GUIDE.md", import.meta.url), "utf8"),
+  ]);
+  // SW only deletes/matches its own caches.
+  assert.match(sw, /key\.startsWith\("promptforge-"\)/);
+  assert.doesNotMatch(sw, /caches\.match\(/);
+  assert.match(sw, /promptforge-v9/);
+  // Persistent conflict/delete/corrupt handling, not toast-only.
+  for (const needle of [
+    "sync-banners", "draft-status", "sr-announcer", "recovery-panel",
+    "promptforge.dataEpoch", "enterDeletedElsewhere", "handleCorruptExternal",
+    "freshLibrary()", "Keep this tab's work", "Discard this tab's work",
+    "scheduleDiffRefresh", "now editing the copy", "unsaved draft",
+    "refreshRecoveryPanel", "storage-blocked",
+  ]) {
+    assert.ok((html + app).includes(needle), `missing ${needle}`);
+  }
+  // Typing must not resolve a draft conflict.
+  assert.doesNotMatch(app, /function onEditorInput\(\) \{[^}]*externalDraftConflict = false/);
+  // Pro UI never claims local state is verified.
+  assert.doesNotMatch(app, /verified \$\{new Date\(entitlement\.verifiedAt\)/);
+  assert.match(app, /could not be verified and was ignored/);
+  // Guide modal keys do not leak; focus returns to a visible opener.
+  assert.match(guideJs, /event\.stopPropagation\(\)/);
+  assert.match(guideJs, /closest\("\[hidden\]"\)/);
+  assert.match(app, /guideButton\.focus\(\);\s+guideButton\.click\(\)/);
+  // No visible text below 12px (0.75rem) and 44px targets.
+  for (const match of css.matchAll(/font-size: ?([0-9.]+)rem/g)) {
+    assert.ok(Number(match[1]) >= 0.75, `font-size ${match[1]}rem below 12px`);
+  }
+  assert.match(css, /button \{ min-height: 44px; \}/);
+  assert.match(css, /\.btn \{[^}]*min-height: 44px/);
+  assert.match(css, /\.tag-chip \{[^}]*min-height: 44px/);
+  assert.match(app, /chip = document\.createElement\("button"\)/);
+  // Guide sentence fixed and in-app guide regenerated from GUIDE.md.
+  assert.doesNotMatch(guideMd, /limits\. It before pasting/);
+  assert.match(guideMd, /rough guide before pasting/);
+  assert.ok(guideJs.includes("Quarantined data"), "guide.js regenerated");
+  assert.ok(guideJs.includes("download-status:start"), "download section preserved in guide.js");
 });
