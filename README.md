@@ -86,3 +86,5 @@ modification, distribution, sublicensing, or sale is permitted without prior
 written permission from A.R.J.
 
 The application icon is transparent outside its brand frame, with glossy black only inside the frame.
+
+**Topics:** `prompt-engineering`, `ai-prompts`, `prompt-library`, `templates`, `offline`, `pwa`, `productivity`
