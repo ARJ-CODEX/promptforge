@@ -1,5 +1,8 @@
 # 🤖 PromptForge
 
+![App icon](icon.svg)
+
+
 <p align="center">
   <img src="https://img.shields.io/badge/license-A.R.J%20Proprietary-red.svg" alt="License: A.R.J Proprietary License" />
   <img src="https://img.shields.io/badge/dependencies-0-brightgreen.svg" alt="Zero dependencies" />
