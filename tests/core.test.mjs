@@ -187,7 +187,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v3/);
+  assert.match(sw, /promptforge-v6/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -367,4 +367,302 @@ test("static contracts: icons, precache, guide sync, CSP, and toast", async () =
   // Toast starts hidden; no always-visible empty pill.
   assert.match(css, /\.toast \{[^}]*opacity: 0;/s);
   assert.match(html, /id="toast"[^>]*hidden/);
+});
+
+
+test("versioning keeps exact previous text, caps, dedupes, and restores reversibly", () => {
+  const v1 = Core.sanitizePrompt(
+    { id: "p1", title: "Draft", template: "  indented\nline one\n", tags: ["a"], icon: "🔥", favorite: true, createdAt: 10, updatedAt: 10 },
+    { uid }
+  );
+  const v2 = { ...v1, title: "Draft two", template: "  indented\nline TWO\n", tags: ["a", "b"], updatedAt: 20,
+    versions: Core.versionsAfterSave(v1, { ...v1, title: "Draft two", template: "  indented\nline TWO\n", tags: ["a", "b"] }, uid, 20) };
+  assert.equal(v2.versions.length, 1);
+  assert.equal(v2.versions[0].template, "  indented\nline one\n", "exact whitespace preserved");
+  assert.deepEqual(v2.versions[0].tags, ["a"]);
+  // Saving identical content creates no version churn.
+  assert.equal(Core.versionsAfterSave(v2, v2, uid, 30).length, 1);
+  // Restore swaps current into history, keeps identity/favorite/createdAt.
+  const restored = Core.restoreVersion(v2, v2.versions[0].id, uid, 40);
+  assert.equal(restored.id, "p1");
+  assert.equal(restored.template, "  indented\nline one\n");
+  assert.equal(restored.favorite, true);
+  assert.equal(restored.createdAt, 10);
+  assert.equal(restored.updatedAt, 40);
+  assert.equal(restored.versions.length, 1);
+  assert.equal(restored.versions[0].template, "  indented\nline TWO\n", "replaced version kept");
+  assert.equal(Core.restoreVersion(v2, "missing", uid, 40), null);
+  // Cap at 20, newest first.
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: `v${i}`, title: `T${i}`, template: `body ${i}`, savedAt: i + 1 }));
+  const capped = Core.validateVersions(many, uid, null);
+  assert.equal(capped.length, Core.LIMITS.versionsPerPrompt);
+  assert.equal(capped[0].title, "T29");
+  assert.equal(capped.at(-1).title, "T10");
+});
+
+test("hostile imported versions are validated and exported with the prompt", () => {
+  const result = Core.parseLibraryImport(
+    [{ id: "attacker-id", title: "Safe", template: "current", versions: [
+      { id: "dup", title: "<img src=x onerror=1>", template: "  old exact  ", savedAt: 5 },
+      { id: "dup", title: "Older", template: "older", savedAt: 4 },
+      { title: "", template: "invalid" },
+      { title: "Huge", template: "x".repeat(Core.LIMITS.templateChars + 1) },
+      null, "junk",
+      { title: "Safe", template: "current", savedAt: 9 },
+    ] }],
+    [],
+    uid
+  );
+  assert.equal(result.ok, true);
+  const [prompt] = result.library;
+  assert.notEqual(prompt.id, "attacker-id", "fresh prompt ID on import");
+  assert.equal(prompt.versions.length, 2);
+  assert.equal(prompt.versions[0].template, "  old exact  ");
+  assert.notEqual(prompt.versions[0].id, prompt.versions[1].id, "duplicate version IDs repaired");
+  // Export is the library JSON itself, so versions round-trip exactly.
+  const roundTrip = Core.parseLibraryImport(JSON.parse(JSON.stringify(result.library)), [], uid);
+  assert.equal(roundTrip.library[0].versions[0].template, "  old exact  ");
+  // Duplicate starts a clean history; original keeps its versions.
+  const copy = Core.duplicatePrompt(prompt, uid, 123);
+  assert.deepEqual(copy.versions, []);
+  assert.equal(prompt.versions.length, 2);
+  // Legacy prompts without versions validate to an empty list.
+  assert.deepEqual(Core.validateLibrary([{ id: "old", title: "t", template: "b" }], uid)[0].versions, []);
+});
+
+test("line diff is exact, signed, and bounded on huge inputs", () => {
+  const lines = Core.diffLines("a\nb\nc\n", "a\nx\nc");
+  assert.deepEqual(lines.map((l) => `${l.type}:${l.text}`),
+    ["same:a", "remove:b", "add:x", "same:c", "remove:"]);
+  assert.deepEqual(Core.diffStats(lines), { added: 1, removed: 2, unchanged: 2 });
+  assert.deepEqual(Core.diffLines("", ""), [{ type: "same", text: "" }]);
+  assert.deepEqual(Core.diffLines("same", "same"), [{ type: "same", text: "same" }]);
+  // Reordered lines use LCS, not a naive position compare.
+  const moved = Core.diffLines("one\ntwo\nthree", "two\nthree\none");
+  assert.equal(Core.diffStats(moved).unchanged, 2);
+  const huge = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n");
+  const huge2 = Array.from({ length: 5000 }, (_, i) => `other ${i}`).join("\n");
+  const start = performance.now();
+  const big = Core.diffLines(huge, huge2);
+  assert.ok(performance.now() - start < 1000, "huge diff must not freeze");
+  assert.equal(Core.diffStats(big).removed, 5000);
+  assert.equal(Core.diffStats(big).added, 5000);
+});
+
+test("static contracts: version history UI is wired and text-safe", async () => {
+  const [html, app] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(html, /id="version-panel"/);
+  assert.match(html, /id="version-list"/);
+  assert.match(html, /id="diff-view"/);
+  assert.match(html, /data-nav-target="version-panel"/);
+  assert.match(app, /versionsAfterSave/);
+  assert.match(app, /restoreVersion/);
+  assert.match(app, /diffLines/);
+  // Diff/version rows render user text with textContent only.
+  assert.match(app, /row\.textContent = sign \+ line\.text/);
+  assert.doesNotMatch(app, /diffLinesEl\.innerHTML = [^"]/);
+});
+
+test("entitlements: free is fully useful and planned Pro is always off", () => {
+  // Commerce is placeholders only: no provider, sponsor, or wallet.
+  assert.equal(Core.COMMERCE.paymentProvider, null);
+  assert.equal(Core.COMMERCE.sponsorUrl, null);
+  assert.deepEqual(Core.COMMERCE.cryptoWallets, []);
+  assert.equal(Core.COMMERCE.licenseVerification, "not-configured");
+  const free = Core.resolveFeatureFlags(null);
+  for (const feature of Core.FEATURES) {
+    if (feature.plan === "free") {
+      assert.equal(feature.status, "available", `${feature.id} must exist today`);
+      assert.equal(free[feature.id], true, `${feature.id} is free`);
+    } else {
+      assert.equal(feature.status, "planned", `${feature.id} must not pretend to exist`);
+      assert.equal(free[feature.id], false);
+    }
+  }
+  assert.equal(Core.hasFeature(null, "prompt-library"), true);
+  assert.equal(Core.hasFeature(null, "no-such-feature"), false);
+});
+
+test("entitlement state validation: only verified, unexpired Pro is active", () => {
+  const now = 1_700_000_000_000;
+  assert.equal(Core.validateEntitlementState(null, now).status, "free");
+  assert.equal(Core.validateEntitlementState("pro", now).status, "free");
+  // Hand-edited local state claiming Pro is invalid, never active.
+  for (const forged of [
+    { plan: "pro" },
+    { plan: "pro", source: "local", verifiedAt: now },
+    { plan: "pro", source: "license-server" },
+    { plan: "pro", source: "license-server", verifiedAt: now + 10 * 60 * 1000 },
+    { plan: "pro", source: "license-server", verifiedAt: "yesterday" },
+  ]) {
+    const state = Core.validateEntitlementState(forged, now);
+    assert.equal(state.status, "invalid", JSON.stringify(forged));
+    assert.equal(state.plan, "free");
+  }
+  const active = Core.validateEntitlementState(
+    { plan: "pro", source: "license-server", verifiedAt: now - 1000, features: ["batch-tools", "bogus", "prompt-library"] },
+    now
+  );
+  assert.equal(active.status, "active");
+  assert.deepEqual(active.features, ["batch-tools"], "only known Pro features survive");
+  // Planned features stay off even for active Pro until they ship.
+  assert.equal(Core.hasFeature(active, "batch-tools", now), false);
+  assert.equal(Core.hasFeature(active, "prompt-library", now), true);
+  const expired = Core.validateEntitlementState(
+    { plan: "pro", source: "license-server", verifiedAt: now - 2000, expiresAt: now - 1000 },
+    now
+  );
+  assert.equal(expired.status, "expired");
+  assert.equal(expired.plan, "free");
+  assert.equal(Core.hasFeature(expired, "prompt-library", now), true, "expiry never locks free features");
+});
+
+test("license keys: format is checked locally and never activates Pro", () => {
+  assert.deepEqual(Core.validateLicenseKeyFormat(""), { ok: false, code: "empty", error: "Enter a license key first." });
+  assert.equal(Core.validateLicenseKeyFormat("hello").code, "invalid-format");
+  assert.equal(Core.validateLicenseKeyFormat("PF-ABCD-1234-EFGH-567").code, "invalid-format");
+  assert.equal(Core.validateLicenseKeyFormat("PF-ABCD-1234-EFGH-56789").code, "invalid-format");
+  assert.equal(Core.validateLicenseKeyFormat("PF-ABCD-1234-EFGH-56!8").code, "invalid-format");
+  assert.equal(Core.validateLicenseKeyFormat(null).code, "empty");
+  const good = Core.validateLicenseKeyFormat(" pf-abcd 1234-efgh-5678 ");
+  assert.equal(good.ok, true);
+  assert.equal(good.normalized, "PF-ABCD-1234-EFGH-5678");
+  assert.equal(Core.maskLicenseKey("PF-ABCD-1234-EFGH-5678"), "PF-••••-••••-••••-5678");
+  assert.equal(Core.maskLicenseKey("junk"), "");
+  // With verification not configured, even a perfect key cannot activate.
+  const plan = Core.planLicenseActivation("PF-ABCD-1234-EFGH-5678");
+  assert.equal(plan.ok, false);
+  assert.equal(plan.status, "verification-unavailable");
+  assert.match(plan.message, /not available yet/);
+  assert.match(plan.message, /Nothing was stored and no payment was taken/);
+  assert.equal(Core.planLicenseActivation("junk").status, "invalid-format");
+  // Only an explicitly configured verification service may proceed.
+  const ready = Core.planLicenseActivation("PF-ABCD-1234-EFGH-5678", { licenseVerification: "configured" });
+  assert.equal(ready.ok, true);
+  assert.equal(ready.status, "ready-to-verify");
+});
+
+test("static contracts: Pro/Support section is clear, honest, and wired", async () => {
+  const [html, app, css, guideMd, readme] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../style.css", import.meta.url), "utf8"),
+    readFile(new URL("../GUIDE.md", import.meta.url), "utf8"),
+    readFile(new URL("../README.md", import.meta.url), "utf8"),
+  ]);
+  assert.match(html, /id="pro-panel"/);
+  assert.match(html, /data-nav-target="pro-panel"/);
+  assert.match(html, /free and fully useful today/);
+  assert.match(html, /not available for purchase\s+yet/);
+  assert.match(html, /No payment is taken in this app/);
+  // Sponsor/crypto are disabled placeholders; no wallet or checkout exists.
+  assert.match(html, /id="sponsor-btn"[^>]*disabled/);
+  assert.match(html, /id="crypto-btn"[^>]*disabled/);
+  assert.match(html, /Never send money or crypto/);
+  assert.doesNotMatch(html + app, /stripe|paypal|checkout\.|0x[0-9a-fA-F]{40}|bc1[a-z0-9]{20,}/i);
+  // Every registry feature is listed in the section, and vice versa.
+  const listed = [...html.matchAll(/data-feature-id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...listed].sort(), Core.FEATURES.map((f) => f.id).sort());
+  // License UI is wired, status is announced, keys are never persisted.
+  assert.match(html, /id="license-key-input"/);
+  assert.match(html, /id="license-key-result" role="status" aria-live="polite"/);
+  assert.match(app, /planLicenseActivation/);
+  assert.match(app, /validateEntitlementState\(storage\.load\("promptforge\.entitlement"/);
+  assert.doesNotMatch(app, /saveJSON\("promptforge\.entitlement"|storage\.save\("promptforge\.entitlement"/);
+  assert.match(app, /"promptforge\.entitlement",\n    "promptforge\.entitlement\.corrupt-backup"/, "delete-all clears Pro state");
+  assert.match(css, /\.pro-panel \{/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(guideMd, /## Pro & Support/);
+  assert.match(guideMd, /not available for purchase yet/);
+  assert.match(readme, /## ★ Pro & Support/);
+  assert.match(readme, /not available for purchase yet/);
+  assert.doesNotMatch(html + guideMd + readme, /ARJO/);
+});
+
+
+test("preview model is capped, exact, and segment-safe for large templates", () => {
+  const small = Core.previewModel("Hi {{name}} and {{missing}} {{tone:clear|formal}}", { name: "A.R.J" });
+  assert.equal(small.filled, "Hi A.R.J and {{missing}} clear");
+  assert.equal(small.filled, Core.fillTemplate("Hi {{name}} and {{missing}} {{tone:clear|formal}}", { name: "A.R.J" }));
+  assert.equal(small.truncated, false);
+  assert.deepEqual(small.segments.filter((seg) => seg.kind !== "text").map((seg) => [seg.kind, seg.text]),
+    [["filled", "A.R.J"], ["empty", "{{missing}}"], ["filled", "clear"]]);
+  // Stale choice values and whitespace values match fillTemplate exactly.
+  const stale = Core.previewModel("{{tone:clear|formal}} {{x:def}}", { tone: "bogus", x: "  " });
+  assert.equal(stale.filled, "clear def");
+
+  const bigTemplate = ("word ".repeat(30000)) + "{{topic}} " + ("tail ".repeat(1000));
+  const start = performance.now();
+  const big = Core.previewModel(bigTemplate, { topic: "offline" }, Core.LIMITS.previewChars);
+  const elapsed = performance.now() - start;
+  assert.equal(big.truncated, true);
+  assert.ok(big.shownChars <= Core.LIMITS.previewChars, `shown ${big.shownChars}`);
+  assert.equal(big.segments.map((seg) => seg.text).join("").length, big.shownChars);
+  // Full filled text and statistics remain exact despite the display cap.
+  assert.equal(big.filled, Core.fillTemplate(bigTemplate, { topic: "offline" }));
+  assert.equal(Core.textStats(big.filled).chars, big.filled.length);
+  assert.ok(elapsed < 500, `preview model took ${elapsed.toFixed(1)}ms`);
+  // Cap boundary never splits a surrogate pair.
+  const emoji = Core.previewModel("😀".repeat(10), {}, 5);
+  assert.ok(!/[\uD800-\uDBFF]$/.test(emoji.segments.map((seg) => seg.text).join("")));
+});
+
+test("search treats tokens literally and stays fast on large templates", () => {
+  const prompts = [
+    { id: "1", title: "Regex notes", tags: [], template: "Use a+b and (group) [class] $^.* safely" },
+    { id: "2", title: "Other", tags: [], template: "aaab group class" },
+    { id: "3", title: "Café prompt", tags: ["CAFÉ"], template: "body" },
+  ];
+  assert.deepEqual(Core.searchPrompts(prompts, "a+b (group)").map((p) => p.id), ["1"]);
+  assert.deepEqual(Core.searchPrompts(prompts, "café").map((p) => p.id), ["3"]);
+  const large = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i), title: `Large ${i}`, tags: ["misc"],
+    template: ("filler text ".repeat(800)) + (i === 199 ? " needle" : ""),
+  }));
+  const start = performance.now();
+  for (let i = 0; i < 10; i += 1) {
+    assert.deepEqual(Core.searchPrompts(large, "needle").map((p) => p.id), ["199"]);
+  }
+  assert.ok(performance.now() - start < 1500, "large-template search must stay smooth");
+  assert.deepEqual(Core.textStats("  one\n\ttwo   three  "), { chars: 20, words: 3, tokens: 5 });
+});
+
+test("static contracts: motion system is limited, unified, and blur-free", async () => {
+  const [app, css, guideJs, guideMd] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../style.css", import.meta.url), "utf8"),
+    readFile(new URL("../guide.js", import.meta.url), "utf8"),
+    readFile(new URL("../GUIDE.md", import.meta.url), "utf8"),
+  ]);
+  // No large-area backdrop blur and no jumping content-visibility rows
+  // (comments explaining the removal may name the properties).
+  const cssCode = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(cssCode, /backdrop-filter/);
+  assert.doesNotMatch(cssCode, /content-visibility/);
+  // Entrance is opt-in per row, never a blanket list animation.
+  assert.doesNotMatch(cssCode, /\.lib-item, \.history-item \{ animation/);
+  assert.match(cssCode, /\.lib-item\.enter, \.history-item\.enter, \.version-item\.enter/);
+  assert.match(app, /const ENTER_LIMIT = 12;/);
+  assert.match(app, /animateRows/);
+  // Exactly one reduced-motion block in style.css, mirrored in guide.js,
+  // and JS reads the same query through one helper.
+  assert.equal((css.match(/@media \(prefers-reduced-motion: reduce\)/g) || []).length, 1);
+  assert.equal((guideJs.match(/prefers-reduced-motion:reduce/g) || []).length, 1);
+  assert.match(app, /const reducedMotionQuery = window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
+  assert.equal((app.match(/matchMedia\(/g) || []).length, 1);
+  // Exit motion exists for menu, diff panel, toast, and guide dialog.
+  assert.match(cssCode, /\.app-menu\.closing/);
+  assert.match(cssCode, /\.diff-view\.closing/);
+  assert.match(cssCode, /\.toast\.closing/);
+  assert.match(guideJs, /arj-guide-backdrop\.closing/);
+  assert.match(app, /exitThenHide\(appMenu/);
+  assert.match(app, /exitThenHide\(diffView/);
+  assert.match(app, /exitThenHide\(toastEl/);
+  // Large preview/search work is capped and debounced.
+  assert.match(app, /Core\.previewModel\(draft\.template, values, Core\.LIMITS\.previewChars\)/);
+  assert.match(app, /searchTimer = setTimeout/);
+  assert.match(guideMd, /preview display is truncated at 12,000 characters/);
 });

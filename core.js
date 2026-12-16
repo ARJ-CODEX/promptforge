@@ -16,8 +16,11 @@
     tagChars: 32,
     iconChars: 8,
     historyEntries: 12,
+    versionsPerPrompt: 20,
+    diffLines: 800,
     variableValues: 200,
     renderEntries: 100,
+    previewChars: 12000,
   });
 
   // {{name}}, {{name:default value}}, or {{name:choice one|choice two}}.
@@ -70,6 +73,177 @@
     return sanitizeTags(tags).join(", ");
   }
 
+
+  function contentFingerprint(value) {
+    return [
+      String(value.title || "").trim(),
+      String(value.template || ""),
+      sanitizeTags(value.tags).join("\u0001"),
+      cleanString(value.icon, LIMITS.iconChars).trim(),
+    ].join("\u0000");
+  }
+
+  // A version is an exact snapshot of a previously saved prompt. The
+  // template is never trimmed or normalized: whitespace can be meaningful.
+  function sanitizeVersion(raw, uid) {
+    if (!isPlainObject(raw)) return null;
+    if (typeof raw.title !== "string" || !raw.title.trim()) return null;
+    if (typeof raw.template !== "string" || !raw.template.trim()) return null;
+    if (raw.template.length > LIMITS.templateChars) return null;
+    const id =
+      typeof raw.id === "string" && raw.id.trim()
+        ? raw.id.slice(0, 128)
+        : typeof uid === "function"
+          ? uid()
+          : null;
+    if (!id) return null;
+    return {
+      id,
+      title: sliceChars(raw.title.trim(), LIMITS.titleChars),
+      template: raw.template,
+      tags: sanitizeTags(raw.tags),
+      icon: cleanString(raw.icon, LIMITS.iconChars).trim() || "⭐",
+      savedAt: cleanTimestamp(raw.savedAt ?? raw.at ?? raw.updatedAt),
+    };
+  }
+
+  function validateVersions(value, uid, current) {
+    if (!Array.isArray(value)) return [];
+    const seenIds = new Set();
+    const seenContent = new Set();
+    if (current) seenContent.add(contentFingerprint(current));
+    const result = [];
+    // Newest first is the storage contract; sorting also repairs imports
+    // whose versions arrive in another order. Ties keep input order.
+    const ordered = value
+      .map((raw, index) => ({ raw, index, at: isPlainObject(raw) ? cleanTimestamp(raw.savedAt ?? raw.at ?? raw.updatedAt) : 0 }))
+      .sort((a, b) => b.at - a.at || a.index - b.index);
+    for (const { raw } of ordered) {
+      const version = sanitizeVersion(raw, uid);
+      if (!version) continue;
+      const fingerprint = contentFingerprint(version);
+      // Drop a version identical to the current prompt and consecutive
+      // duplicates; restoring either would be a no-op that churns history.
+      if (seenContent.has(fingerprint)) continue;
+      if (seenIds.has(version.id)) version.id = typeof uid === "function" ? uid() : `${version.id}-${result.length}`;
+      seenIds.add(version.id);
+      seenContent.add(fingerprint);
+      result.push(version);
+      if (result.length >= LIMITS.versionsPerPrompt) break;
+    }
+    return result;
+  }
+
+  function snapshotVersion(prompt, uid, now) {
+    if (!isPlainObject(prompt) || typeof uid !== "function") return null;
+    return sanitizeVersion(
+      { ...prompt, id: uid(), savedAt: cleanTimestamp(now) || Date.now() },
+      uid
+    );
+  }
+
+  // Returns the version list for `nextPrompt` after saving over
+  // `previousPrompt`: the previous saved content becomes the newest
+  // version, unless nothing actually changed.
+  function versionsAfterSave(previousPrompt, nextPrompt, uid, now) {
+    const prior = validateVersions(previousPrompt?.versions, uid, previousPrompt);
+    if (!previousPrompt || contentFingerprint(previousPrompt) === contentFingerprint(nextPrompt)) {
+      return validateVersions(prior, uid, nextPrompt);
+    }
+    const snapshot = snapshotVersion(previousPrompt, uid, now);
+    if (!snapshot) return validateVersions(prior, uid, nextPrompt);
+    return validateVersions([snapshot, ...prior], uid, nextPrompt);
+  }
+
+  // Restore is reversible: the content being replaced is snapshotted as
+  // the newest version of the restored prompt.
+  function restoreVersion(prompt, versionId, uid, now) {
+    if (!isPlainObject(prompt) || typeof uid !== "function") return null;
+    const versions = validateVersions(prompt.versions, uid, prompt);
+    const target = versions.find((version) => version.id === versionId);
+    if (!target) return null;
+    const stamp = cleanTimestamp(now) || Date.now();
+    const restored = {
+      ...prompt,
+      title: target.title,
+      template: target.template,
+      tags: [...target.tags],
+      icon: target.icon,
+      updatedAt: stamp,
+    };
+    restored.versions = versionsAfterSave(prompt, restored, uid, stamp);
+    return sanitizePrompt(restored, { uid });
+  }
+
+  function splitLinesExact(text) {
+    // Keep a trailing empty line visible in diffs ("a\n" vs "a").
+    return String(text ?? "").split("\n");
+  }
+
+  // Line diff (LCS) with common prefix/suffix trimming. Very large inputs
+  // fall back to one removed block plus one added block after trimming,
+  // so a hostile or huge template can never freeze the tab with O(n*m)
+  // work; the fallback is still exact about which lines changed.
+  function diffLines(before, after) {
+    const a = splitLinesExact(before);
+    const b = splitLinesExact(after);
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+    let endA = a.length;
+    let endB = b.length;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+      endA -= 1;
+      endB -= 1;
+    }
+    const midA = a.slice(start, endA);
+    const midB = b.slice(start, endB);
+    const out = a.slice(0, start).map((text) => ({ type: "same", text }));
+    if (midA.length * midB.length > LIMITS.diffLines * LIMITS.diffLines) {
+      for (const text of midA) out.push({ type: "remove", text });
+      for (const text of midB) out.push({ type: "add", text });
+    } else if (midA.length || midB.length) {
+      const rows = midA.length + 1;
+      const cols = midB.length + 1;
+      const dp = new Uint32Array(rows * cols);
+      for (let i = midA.length - 1; i >= 0; i -= 1) {
+        for (let j = midB.length - 1; j >= 0; j -= 1) {
+          dp[i * cols + j] =
+            midA[i] === midB[j]
+              ? dp[(i + 1) * cols + j + 1] + 1
+              : Math.max(dp[(i + 1) * cols + j], dp[i * cols + j + 1]);
+        }
+      }
+      let i = 0;
+      let j = 0;
+      while (i < midA.length && j < midB.length) {
+        if (midA[i] === midB[j]) {
+          out.push({ type: "same", text: midA[i] });
+          i += 1; j += 1;
+        } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+          out.push({ type: "remove", text: midA[i] });
+          i += 1;
+        } else {
+          out.push({ type: "add", text: midB[j] });
+          j += 1;
+        }
+      }
+      while (i < midA.length) { out.push({ type: "remove", text: midA[i] }); i += 1; }
+      while (j < midB.length) { out.push({ type: "add", text: midB[j] }); j += 1; }
+    }
+    for (const text of a.slice(endA)) out.push({ type: "same", text });
+    return out;
+  }
+
+  function diffStats(lines) {
+    const stats = { added: 0, removed: 0, unchanged: 0 };
+    for (const line of Array.isArray(lines) ? lines : []) {
+      if (line.type === "add") stats.added += 1;
+      else if (line.type === "remove") stats.removed += 1;
+      else stats.unchanged += 1;
+    }
+    return stats;
+  }
+
   function sanitizePrompt(raw, options) {
     const opts = options || {};
     if (!isPlainObject(raw)) return null;
@@ -85,7 +259,7 @@
           : null;
     if (!id) return null;
 
-    return {
+    const prompt = {
       id,
       icon: cleanString(raw.icon, LIMITS.iconChars).trim() || "⭐",
       title: sliceChars(raw.title.trim(), LIMITS.titleChars),
@@ -94,7 +268,12 @@
       template: raw.template,
       createdAt: cleanTimestamp(raw.createdAt),
       updatedAt: cleanTimestamp(raw.updatedAt),
+      versions: [],
     };
+    // Versions travel with the prompt so export/backup includes them.
+    // Import assigns a fresh prompt ID but keeps validated versions.
+    prompt.versions = validateVersions(raw.versions, opts.uid, prompt);
+    return prompt;
   }
 
   function promptFingerprint(prompt) {
@@ -293,6 +472,56 @@
     });
   }
 
+  // Single-pass preview model for very large templates. The full filled
+  // text is always built exactly (copy/export/stats use it), but the
+  // highlighted segments handed to the DOM are capped: laying out a
+  // 100,000-character preview on every keystroke is a long task, while
+  // the first previewChars characters show the result immediately.
+  // Segment kinds: "text", "filled" (a substituted value), and "empty"
+  // (a placeholder that is still unfilled).
+  function previewModel(template, values, capChars) {
+    const text = typeof template === "string" ? template : "";
+    const vals = values && typeof values === "object" ? values : {};
+    const cap = Number.isFinite(capChars) && capChars > 0 ? Math.floor(capChars) : LIMITS.previewChars;
+    const specs = new Map(parseVariables(text).map((variable) => [variable.name, variable]));
+    const segments = [];
+    const filledParts = [];
+    let shown = 0;
+    let truncated = false;
+    const pushSegment = (segmentText, kind) => {
+      if (!segmentText) return;
+      if (shown >= cap) { truncated = true; return; }
+      let slice = segmentText;
+      if (shown + slice.length > cap) {
+        slice = slice.slice(0, cap - shown);
+        // Never split a surrogate pair at the cap boundary.
+        const last = slice.charCodeAt(slice.length - 1);
+        if (last >= 0xd800 && last <= 0xdbff) slice = slice.slice(0, -1);
+        truncated = true;
+      }
+      if (slice) segments.push({ text: slice, kind });
+      shown += slice.length;
+    };
+    VAR_RE.lastIndex = 0;
+    let cursor = 0;
+    let match;
+    while ((match = VAR_RE.exec(text)) !== null) {
+      const before = text.slice(cursor, match.index);
+      filledParts.push(before);
+      pushSegment(before, "text");
+      const variable = specs.get(match[1].trim());
+      const value = variable ? variableValue(variable, vals) : "";
+      const display = value.trim() ? value : match[0];
+      filledParts.push(display);
+      pushSegment(display, value.trim() ? "filled" : "empty");
+      cursor = match.index + match[0].length;
+    }
+    const tail = text.slice(cursor);
+    filledParts.push(tail);
+    pushSegment(tail, "text");
+    return { segments, filled: filledParts.join(""), truncated, shownChars: shown };
+  }
+
   function escapeHtml(value) {
     return String(value)
       .replace(/&/g, "&amp;")
@@ -309,12 +538,22 @@
     const opts = options || {};
     const list = Array.isArray(prompts) ? prompts : [];
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    // Case-insensitive literal patterns scan template text in place;
+    // lowercasing every (possibly 100k) template per keystroke allocated
+    // a full copy of the library on the search hot path.
+    const tokenPatterns = tokens.map(
+      (token) => new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    );
     const tagFilter = opts.tag ? String(opts.tag).toLowerCase() : "";
     const scored = [];
     for (const prompt of list) {
       if (!prompt) continue;
       if (opts.favoritesOnly && !prompt.favorite) continue;
-      const tags = sanitizeTags(prompt.tags);
+      // Lightweight tag read: stored prompts are already sanitized, and
+      // re-sanitizing thousands of tag lists per keystroke is the hot path.
+      const tags = Array.isArray(prompt.tags)
+        ? prompt.tags.filter((tag) => typeof tag === "string")
+        : [];
       if (tagFilter && !tags.some((tag) => tag.toLowerCase() === tagFilter)) continue;
       if (!tokens.length) {
         scored.push({ prompt, score: 0 });
@@ -322,17 +561,14 @@
       }
       const title = String(prompt.title || "").toLowerCase();
       const tagText = tags.join(" ").toLowerCase();
-      let templateText = null; // Lowercased lazily: templates can be large.
       let score = 0;
       let matched = true;
-      for (const token of tokens) {
+      for (let i = 0; i < tokens.length; i += 1) {
+        const token = tokens[i];
         if (title.includes(token)) score += 4;
         else if (tagText.includes(token)) score += 2;
-        else {
-          if (templateText === null) templateText = String(prompt.template || "").toLowerCase();
-          if (templateText.includes(token)) score += 1;
-          else { matched = false; break; }
-        }
+        else if (tokenPatterns[i].test(String(prompt.template || ""))) score += 1;
+        else { matched = false; break; }
       }
       if (matched) scored.push({ prompt, score });
     }
@@ -364,6 +600,7 @@
         id: uid(),
         title: `${baseTitle} copy`,
         favorite: false,
+        versions: [],
         createdAt: stamp,
         updatedAt: stamp,
       },
@@ -389,9 +626,14 @@
 
   function textStats(text) {
     const value = typeof text === "string" ? text : "";
+    // Count words by scanning matches; trim().split() copied and split
+    // the whole (possibly 100k) text on every preview render.
+    let words = 0;
+    const wordPattern = /\S+/g;
+    while (wordPattern.exec(value) !== null) words += 1;
     return {
       chars: value.length,
-      words: value.trim() ? value.trim().split(/\s+/).length : 0,
+      words,
       tokens: Math.ceil(value.length / 4),
     };
   }
@@ -480,6 +722,140 @@
     }
   }
 
+
+  /* ---------- Pro, entitlements, and feature flags ----------
+   * Honest-commerce architecture: no payment provider, sponsor page,
+   * crypto wallet, or license-verification service is configured yet,
+   * so COMMERCE holds placeholders only (null / empty). Nothing in
+   * this app can take payment, and a license key typed into the UI
+   * can never activate Pro locally: activation requires a verified
+   * entitlement record issued by a future license service. Every
+   * feature that exists today is free and stays free. */
+  const COMMERCE = Object.freeze({
+    paymentProvider: null,
+    sponsorUrl: null,
+    cryptoWallets: Object.freeze([]),
+    licenseVerification: "not-configured",
+  });
+
+  // Single source of truth for plan gating. `status: "planned"` means
+  // the feature does not exist yet and its flag is always off, even
+  // for a verified Pro entitlement, until it actually ships.
+  const FEATURES = Object.freeze([
+    Object.freeze({ id: "prompt-library", plan: "free", status: "available", label: "Prompt library, tags, favorites, and search" }),
+    Object.freeze({ id: "variables-preview", plan: "free", status: "available", label: "Variables, live preview, copy, and .txt export" }),
+    Object.freeze({ id: "version-history", plan: "free", status: "available", label: "Version history with compare and restore" }),
+    Object.freeze({ id: "backup-import-export", plan: "free", status: "available", label: "Backup export and validated import" }),
+    Object.freeze({ id: "offline-pwa", plan: "free", status: "available", label: "Offline use after first load, no account" }),
+    Object.freeze({ id: "curated-prompt-packs", plan: "pro", status: "planned", label: "Curated prompt packs by A.R.J" }),
+    Object.freeze({ id: "batch-tools", plan: "pro", status: "planned", label: "Batch tools: bulk tagging and extra export formats" }),
+    Object.freeze({ id: "priority-support", plan: "pro", status: "planned", label: "Priority support from A.R.J" }),
+  ]);
+  const FEATURE_BY_ID = new Map(FEATURES.map((feature) => [feature.id, feature]));
+
+  const FREE_ENTITLEMENT = Object.freeze({
+    plan: "free", status: "free", source: null,
+    verifiedAt: 0, expiresAt: 0, features: Object.freeze([]),
+  });
+
+  // License keys are issued by a future license service in the form
+  // PF-XXXX-XXXX-XXXX-XXXX. Format validation is local and proves
+  // nothing about ownership; it only catches typing mistakes early.
+  function normalizeLicenseKey(value) {
+    if (typeof value !== "string") return "";
+    return value.toUpperCase().replace(/[\s-]+/g, "");
+  }
+
+  function validateLicenseKeyFormat(value) {
+    const compact = normalizeLicenseKey(value);
+    if (!compact) return { ok: false, code: "empty", error: "Enter a license key first." };
+    if (!/^PF[A-Z0-9]{16}$/.test(compact)) {
+      return {
+        ok: false, code: "invalid-format",
+        error: "That key does not match the expected format PF-XXXX-XXXX-XXXX-XXXX. Check for typing mistakes.",
+      };
+    }
+    const groups = compact.slice(2).match(/.{4}/g);
+    return { ok: true, normalized: `PF-${groups.join("-")}` };
+  }
+
+  function maskLicenseKey(value) {
+    const check = validateLicenseKeyFormat(value);
+    if (!check.ok) return "";
+    return `PF-••••-••••-••••-${check.normalized.slice(-4)}`;
+  }
+
+  // Stored entitlement state is untrusted input (anyone can edit
+  // localStorage), so it is validated field by field. Only a record
+  // marked as issued by the license service, verified in the past,
+  // and not expired can be active; anything else safely falls back
+  // to the free plan. This is a state-integrity check, not proof of
+  // purchase: real verification happens server-side before such a
+  // record is ever written.
+  function validateEntitlementState(raw, now) {
+    const at = cleanTimestamp(now) || Date.now();
+    if (!isPlainObject(raw)) return { ...FREE_ENTITLEMENT, features: [] };
+    if (raw.plan !== "pro" || raw.source !== "license-server") {
+      return { ...FREE_ENTITLEMENT, features: [], status: raw.plan === "pro" ? "invalid" : "free" };
+    }
+    const verifiedAt = cleanTimestamp(raw.verifiedAt);
+    const expiresAt = cleanTimestamp(raw.expiresAt);
+    if (!verifiedAt || verifiedAt > at + 5 * 60 * 1000) {
+      return { ...FREE_ENTITLEMENT, features: [], status: "invalid" };
+    }
+    const features = Array.isArray(raw.features)
+      ? [...new Set(raw.features.filter((id) => FEATURE_BY_ID.get(id)?.plan === "pro"))]
+      : [];
+    if (expiresAt && expiresAt <= at) {
+      return { plan: "free", status: "expired", source: "license-server", verifiedAt, expiresAt, features };
+    }
+    return { plan: "pro", status: "active", source: "license-server", verifiedAt, expiresAt, features };
+  }
+
+  // Feature flags: free available features are always on; planned
+  // features are always off; shipped Pro features need an active
+  // verified entitlement (optionally scoped to its feature list).
+  function resolveFeatureFlags(rawState, now) {
+    const state = validateEntitlementState(rawState, now);
+    const flags = {};
+    for (const feature of FEATURES) {
+      if (feature.status !== "available") flags[feature.id] = false;
+      else if (feature.plan === "free") flags[feature.id] = true;
+      else {
+        flags[feature.id] =
+          state.status === "active" &&
+          (state.features.length === 0 || state.features.includes(feature.id));
+      }
+    }
+    return flags;
+  }
+
+  function hasFeature(rawState, featureId, now) {
+    if (!FEATURE_BY_ID.has(featureId)) return false;
+    return resolveFeatureFlags(rawState, now)[featureId] === true;
+  }
+
+  // The activation decision the UI acts on. With no verification
+  // service configured, a well-formed key is reported honestly as
+  // unverifiable right now; it is never stored and never unlocks
+  // anything. When a service exists, the UI sends the key there and
+  // stores only the verified entitlement record it returns.
+  function planLicenseActivation(value, commerce) {
+    const check = validateLicenseKeyFormat(value);
+    if (!check.ok) return { ok: false, status: check.code, message: check.error };
+    const config = isPlainObject(commerce) ? commerce : COMMERCE;
+    if (config.licenseVerification !== "configured") {
+      return {
+        ok: false,
+        status: "verification-unavailable",
+        maskedKey: maskLicenseKey(value),
+        message:
+          "This key has a valid format, but PromptForge Pro is not available yet and license verification is not configured, so the key cannot be checked or activated. Nothing was stored and no payment was taken. Every current feature remains free.",
+      };
+    }
+    return { ok: true, status: "ready-to-verify", normalized: check.normalized, maskedKey: maskLicenseKey(value) };
+  }
+
   return {
     LIMITS,
     VAR_RE,
@@ -489,6 +865,14 @@
     parseTags,
     formatTags,
     sanitizePrompt,
+    contentFingerprint,
+    sanitizeVersion,
+    validateVersions,
+    snapshotVersion,
+    versionsAfterSave,
+    restoreVersion,
+    diffLines,
+    diffStats,
     validateLibrary,
     extractImportEntries,
     parseLibraryImport,
@@ -499,6 +883,7 @@
     detectVariables,
     missingVariables,
     fillTemplate,
+    previewModel,
     escapeHtml,
     searchPrompts,
     sortPrompts,
@@ -507,5 +892,15 @@
     textStats,
     createSafeStorage,
     performCopy,
+    COMMERCE,
+    FEATURES,
+    FREE_ENTITLEMENT,
+    normalizeLicenseKey,
+    validateLicenseKeyFormat,
+    maskLicenseKey,
+    validateEntitlementState,
+    resolveFeatureFlags,
+    hasFeature,
+    planLicenseActivation,
   };
 });

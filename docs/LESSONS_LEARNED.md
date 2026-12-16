@@ -56,3 +56,27 @@ This note records reusable lessons from the PromptForge audit and repair pass fo
 - Deletion must cancel pending timers and suppress autosave, or debounced persistence resurrects deleted data.
 - Guide claims are features: the guide promised duplicate before the button existed. Generate the in-app guide from `GUIDE.md` so the two cannot drift, and test that they match.
 - Large libraries need a render cap plus ranked search; rebuilding thousands of animated rows per keystroke is the real performance bug, not the search itself.
+
+## Versioning re-check pass lessons
+
+- "Recent copies" is not version history: users need per-prompt snapshots tied to the saved identity, taken at save-over time, or the version they replaced is gone. Snapshot the previous saved content, never the unsaved draft, and skip snapshots when nothing changed.
+- Restore must be reversible by construction: the replaced content becomes the newest version, the write is atomic (build the next library, persist once, mutate state only on success), and Undo is offered. The same pattern already protected delete and import.
+- A diff is a denial-of-service surface: naive LCS on two 5,000-line templates is 25M cells. Trim common prefix/suffix first, bound the DP table, fall back to exact removed/added blocks, and cap rendered rows while keeping summary counts exact.
+- Version data is imported data: validate every nested version (shape, size, duplicate IDs, identity with current content) and render titles/templates only via `textContent`. Exact-text preservation must include versions, or restore silently changes whitespace.
+- Backup completeness is a feature: if versions are not in the export, the backup is incomplete. Keep them inside the prompt object so the existing bare-array export stays backward compatible, and decide explicitly that duplicates start clean.
+- Test harnesses can leave zombies too: a failed Chromium check left its browser alive on a fixed debugging port, and later runs silently connected to that stale browser and its old localStorage. Use a unique debugging port per run and reap the browser on every exit path, including failures.
+
+## Pro/Support follow-up lessons
+
+- Monetization UI must never fake a transaction: with no provider, wallet, or verification service configured, ship disabled placeholders, say so plainly, and make the free/paid boundary unambiguous so users are never confused about what is free.
+- A license key typed into a client can only be format-checked locally; activation requires a verified entitlement from a license service. Never store or transmit the raw key, and clear it from the page after checking.
+- Stored entitlement state is untrusted input like any other local data: re-validate it on load, expire it, and fall back to the free plan without touching user data. Client-side state is integrity-checked, never proof of purchase.
+- One feature registry should drive gating, UI annotation, guide, and tests, with planned features flagged off until they actually ship — a plan must never render as an available feature.
+
+## Animation and performance audit lessons
+
+- Entrance animation on every row is a replay bug, not polish: any list that re-renders on search/save/filter will re-animate up to its render cap (here ~108 rows) unless entrance is opt-in, limited to the first few rows, and gated on an actual view change. Skipping identical re-renders (signature check) fixes the replay and the focus loss together.
+- `backdrop-filter: blur()` over large panels is a per-scroll compositing tax. A solid panel background keeps the same identity for free; reserve blur, if ever, for small transient surfaces.
+- `content-visibility: auto` only helps when the intrinsic-size estimate matches real row height. Variable-height rows (tags, badges) turn the estimate into scrollbar jumps; with bounded render caps, removing it is the stable choice.
+- Preview/search hot paths must be measured at maximum data size (100k template, 5,000 prompts), not demo size: cap what the DOM lays out (with an honest truncation note while copy/export/stats stay exact), debounce typing-driven work, scan text in place instead of lowercasing copies, and never reparse the template for unrelated field keystrokes.
+- Exit motion is part of the same system as entrance: menu, modal/guide, compare panel, and toast each need a mirrored exit, with focus/ARIA updating immediately and only the visual hide waiting. Reduced motion must be one CSS block plus one JS query, or fragments drift and some surfaces keep moving.

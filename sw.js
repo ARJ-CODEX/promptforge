@@ -4,7 +4,7 @@
    Every local file the page loads must be listed here, including guide.js
    and every icon format, or the installed app breaks offline. Bump
    CACHE_NAME whenever any shell file changes. */
-const CACHE_NAME = "promptforge-v3";
+const CACHE_NAME = "promptforge-v6";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -4,6 +4,34 @@ All notable changes to PromptForge are documented here.
 
 ## Unreleased
 
+### Fixed (animation and performance audit pass)
+
+- List entrance motion no longer replays for every row on every render: at most the first 12 rows animate (transform/opacity only, short stagger), and only on the first render or a discrete view change (sort, favorites, or tag filter). Search typing, favorite toggles, saves, and editor loads do not replay it; identical library/version re-renders are skipped entirely. History animates at most 6 rows on load and only the new row after a copy; version rows animate at most 8 when the viewed prompt's versions change.
+- Removed the large-area `backdrop-filter: blur(14px)` from all panels in favor of a solid glossy panel background, eliminating per-scroll blur compositing while keeping the FORGE identity.
+- Removed `content-visibility` from library/history/version rows: variable row heights (tags, version badges) made the fixed intrinsic-size estimate jump the scrollbar. Lists are already bounded (100 / 12 / 20 rows), so plain layout is stable and fast.
+- Large-template preview and search no longer create long tasks while typing: preview is a single capped pass (12,000 displayed characters with an explicit truncation note; statistics, copy, and export remain exact and complete) built from text nodes instead of `innerHTML`, identical renders are skipped, very large templates are debounced, and the variable form is not reparsed on title/tag/icon keystrokes. Search is debounced (120 ms), scans template text with literal patterns instead of lowercasing a full copy of every template per keystroke, and text statistics count words without copying/splitting the whole text.
+- Exit motion added for the navigation menu, guide dialog, compare (diff) panel, and toasts, mirroring their entrances with transform/opacity; focus and ARIA state still update immediately.
+- Reduced motion is unified: one CSS block at the end of `style.css` (plus the matching guide block) removes all nonessential animation, transition, hover transform, and smooth scrolling, and JS reads the same media query for scroll behavior, entrance assignment, and exit timing.
+- Service-worker cache bumped to `promptforge-v6`. Guide and README document the preview truncation; automated and Chromium checks cover entrance limits, exit motion, reduced motion, and large-template/large-library responsiveness.
+
+### Added (Pro/Support follow-up pass)
+
+- Clear **★ Pro & Support** section (☰ menu, footer, and below the workbench): every current feature is stated as free and fully useful, Pro is stated as planned and not available for purchase yet, and nothing in the app can take payment.
+- Entitlement/feature-flag architecture in `core.js`: a single `FEATURES` registry (free-available vs pro-planned), `COMMERCE` placeholders only (no payment provider, sponsor URL, or crypto wallet), `validateEntitlementState` (stored Pro state re-validated on load; invalid/expired safely falls back to free), and `resolveFeatureFlags`/`hasFeature` (planned features always off until shipped; free features always on).
+- License-key activation UI with honest state validation: local `PF-XXXX-XXXX-XXXX-XXXX` format checking only, because license verification is not configured; a well-formed key is reported as unverifiable, is cleared from the page, and is never stored or sent. Current plan status is always visible; Pro state can be removed from the device and is cleared by Delete all local data.
+- Sponsor and crypto-payment controls are disabled "coming soon" placeholders with an anti-scam warning; no wallet address or sponsor link is published or invented.
+- Guide (`GUIDE.md` + regenerated in-app guide) and README document the free/Pro boundary, placeholders, and license behavior. Service-worker cache bumped to `promptforge-v5`.
+
+
+### Added (versioning re-check pass)
+
+- Per-prompt version history: saving over a saved prompt keeps the previous version (title, icon, tags, exact template text) up to 20 versions per prompt, newest first, with no churn when nothing changed. Earlier versions are listed under the editor with a count in the library, reachable from the ☰ menu.
+- Compare view: signed line-by-line diff (bounded LCS with a safe fallback for huge templates, display capped at 1,000 rows with full summary counts) between any saved version and the current editor text, including title/tag/icon changes. All version/diff text renders via `textContent`, never `innerHTML`.
+- Safe restore: confirmation, unsaved-draft protection, atomic storage write with honest failure, the replaced version kept in history, and Undo. Favorite state, identity, creation time, and variable values are preserved.
+- Versions travel with export/backup and are validated on import (hostile, duplicate, oversized, or current-identical versions dropped; fresh prompt IDs still assigned). Duplicate starts a clean history; legacy prompts without versions load unchanged.
+- First-run clarity: a "Start in 3 steps" note in the Editor while the library is empty (hidden after the first save), clearer action labels (Save copy, Export .txt, Export/Import backup under a Backup heading), and per-panel Back buttons hidden on desktop where all panels are already visible, so the primary actions stand out. Search no longer re-sanitizes every tag list per keystroke, keeping large-library search responsive.
+- Service-worker cache bumped to `promptforge-v4` for the changed app shell. Core tests grew from 25 to 29; the Chromium check now covers save-over versioning, compare, restore, Undo, hostile imported versions, and storage-full failure. The browser harness now uses a unique debugging port per run and always reaps Chromium, after a failed run was found leaving a zombie browser that later runs mistook for their own.
+
 ### Fixed (deep bug-hunt pass)
 
 - Manifest and document head declared `icon.svg` as PNG/Apple touch icons; they now reference the real `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, and `favicon.ico` files.

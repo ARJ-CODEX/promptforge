@@ -28,7 +28,7 @@ only patterns that fit a local single-page PWA were adopted.
   - https://we.inc/guides/progressive-web-app
   - Decision: `guide.js` and `icon.png` were missing from the precache, so the
     in-app guide would have failed offline. The shell now lists every local
-    file the page loads, the cache moved to `promptforge-v3`, and offline
+    file the page loads, the cache moved to `promptforge-v3` (later `promptforge-v4` when versioning changed the shell), and offline
     misses return an explicit 503 response instead of resolving to
     `undefined`.
 - **Clipboard.** `navigator.clipboard.writeText()` requires a secure context
@@ -78,10 +78,15 @@ PromptForge can provide locally for free:
   not jank while typing.
 - Version history and rollback in team/cloud tools
   (https://effecthub.net/blog/prompt-management-tools-guide).
-  Decision: full versioning needs accounts/storage beyond a local PWA, so
-  PromptForge instead keeps recent-copy history with tags, icon, and values,
-  reconnects restores to the saved prompt, offers Undo after delete, and
-  supports duplicate-before-editing as the local equivalent.
+  Decision (revised in the versioning re-check pass): local versioning does
+  not need accounts — each saved prompt now keeps up to 20 exact snapshots
+  of previously saved content in the same validated local storage, with a
+  signed line diff (bounded LCS; huge inputs fall back to removed/added
+  blocks after prefix/suffix trimming so the tab cannot freeze), reversible
+  restore with Undo, and versions included in export/import backup. The cap
+  exists because local storage is only a few megabytes; storage failures
+  remain honest and non-destructive. Recent-copy history and
+  duplicate-before-editing remain as complementary tools.
 - Import/export and portability to avoid lock-in
   (https://www.promptlibraryplus.com/blog/best-ai-prompt-manager-tools-compared).
   Decision: export stays a plain JSON array (older PromptForge versions can
@@ -108,7 +113,6 @@ PromptForge can provide locally for free:
 
 - No accounts, cloud sync, team sharing, AI evaluation, or direct
   send-to-chat links: they need servers, keys, or third-party terms that do
-  not fit the offline, no-tracking design. The roadmap records the diff view
-  and prepared-prompt links as future work.
+  not fit the offline, no-tracking design. The roadmap records prepared-prompt links as future work; the diff view shipped with local versioning.
 - Token counts remain an estimate (about four characters per token) and are
   labeled with `~`.

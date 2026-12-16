@@ -21,6 +21,7 @@
   --bg-1: #0A0A0C;
   --bg-2: #16161B;
   --surface: rgb(255 255 255 / 0.06);
+  --panel-bg: #14141a;
   --surface-border: rgb(255 255 255 / 0.10);
   --text-1: #f2f6f6;
   --text-2: #93a8ac;
@@ -42,6 +43,7 @@
   --bg-1: #F4F4F6;
   --bg-2: #E8E8EC;
   --surface: rgb(255 255 255 / 0.8);
+  --panel-bg: #fbfbfd;
   --surface-border: rgb(10 10 20 / 0.10);
   --text-1: #16161C;
   --text-2: #4E4E59;
@@ -135,12 +137,14 @@ body {
 }
 
 .panel {
-  background: var(--surface);
+  /* Solid panel background: the previous translucent surface plus
+     backdrop-filter: blur(14px) forced the compositor to blur three
+     large panels on every scroll/paint. A solid glossy-black panel
+     keeps the identity with no per-frame blur cost. */
+  background: var(--panel-bg);
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-lg);
   padding: 16px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: var(--shadow-card);
 }
 
@@ -456,7 +460,7 @@ body {
   border-radius: 999px;
   border: none;
   cursor: pointer;
-  transition: transform var(--transition), background var(--transition), box-shadow var(--transition);
+  transition: transform var(--transition), background-color var(--transition);
 }
 
 .btn:active { transform: scale(0.97); }
@@ -503,6 +507,9 @@ body {
   visibility: visible;
   transform: translateX(-50%) translateY(0);
 }
+/* Exit motion: JS adds .closing, the existing opacity/transform
+   transition runs in reverse, then the toast is hidden. */
+.toast.closing { pointer-events: none !important; }
 
 /* ---------- Footer ---------- */
 .footer {
@@ -522,12 +529,6 @@ body {
 }
 
 /* ---------- Reduced motion ---------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
-}
 
 
 /* ---------- Navigation, accessibility, and polished FORGE identity ---------- */
@@ -561,6 +562,8 @@ body {
 }
 [data-theme="light"] .app-menu { background: linear-gradient(160deg, #fff, #ececf1); }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+.app-menu.closing { animation: menu-out .17s ease both; pointer-events: none; }
+@keyframes menu-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px) scale(.98); } }
 .menu-heading {
   display: flex; align-items: center; justify-content: space-between;
   padding: 6px 8px 10px; color: var(--gold); font-weight: 800;
@@ -667,16 +670,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .editor-panel { animation-delay: .09s; }
 .preview-panel { animation-delay: .14s; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(14px) scale(.995); } to { opacity: 1; transform: none; } }
-.lib-item, .history-item { animation: item-in .28s ease both; }
+/* Entrance is opt-in per row (.enter, added by JS to at most the
+   first 12 rows on a view change) so re-renders of up to 108 rows
+   never replay a full-list animation. Transform/opacity only. */
+.lib-item.enter, .history-item.enter, .version-item.enter { animation: item-in .26s ease both; }
 @keyframes item-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .preview-box .filled, .preview-box .empty { transition: background-color .18s ease, color .18s ease; }
 .toast { transition: opacity .25s ease, transform .32s cubic-bezier(.2,.9,.25,1.2); }
 .search-input, .template-textarea, .title-input { transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease; }
-@media (prefers-reduced-motion: reduce) {
-  .panel, .lib-item, .history-item, .app-menu { animation: none !important; }
-  .app-menu a, .app-menu > button, .btn, .icon-btn, .lib-open, .history-open { transition: none !important; }
-  .btn:hover, .icon-btn:hover, .app-menu a:hover, .app-menu > button:hover { transform: none !important; }
-}
 
 /* ---------- Library controls, editor meta, toast action ---------- */
 .count-badge:empty { display: none; }
@@ -726,6 +727,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .var-field select:focus { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
 [data-theme="dark"] .var-field select option { background: #16161b; color: #f2f6f6; }
 .preview-placeholder { color: var(--text-2); font-family: var(--font-sans); }
+.preview-truncated { color: var(--gold); font-family: var(--font-sans); font-weight: 700; font-size: .82rem; }
 .toast {
   display: flex; align-items: center; gap: 12px;
   max-width: calc(100vw - 32px); text-align: center;
@@ -740,13 +742,174 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .toast-action:hover { transform: translateY(-1px); background: #2a0a10; }
 .toast:has(.toast-action:not([hidden])) { pointer-events: auto; }
-@media (prefers-reduced-motion: reduce) {
-  .tag-chip, .lib-dup, .toast-action, .sort-select { transition: none !important; }
-  .tag-chip:hover, .lib-dup:hover, .toast-action:hover { transform: none !important; }
-}
 
 @media (max-width: 560px) {
   .brand-name { font-size: 1rem; }
   .brand-icon { width: 32px; height: 32px; }
   .header-actions { gap: 6px; }
+}
+
+/* ---------- Prompt version history and compare (distinct FORGE treatment) ---------- */
+.version-panel {
+  margin-top: 18px; padding-top: 6px;
+  border-top: 1px solid var(--gold-border);
+  animation: version-in .38s cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes version-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.version-heading-row { margin-bottom: 6px; }
+.version-heading { margin: 0; }
+.version-note { font-size: .84rem; line-height: 1.5; color: var(--text-2); }
+.version-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 360px; overflow: auto; padding-right: 2px; }
+.version-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px;
+  border: 1px solid var(--surface-border); border-left: 3px solid var(--gold);
+  border-radius: var(--radius-sm); background: var(--btn-ghost-bg);
+  transition: border-color var(--transition), transform var(--transition), background-color var(--transition);
+}
+.version-item:hover { border-color: var(--gold-border); transform: translateX(2px); }
+.version-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.version-title { font-weight: 700; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-time { font-size: .72rem; color: var(--gold); font-weight: 700; letter-spacing: .02em; }
+.version-preview { font-size: .8rem; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-actions { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.version-actions .btn { min-height: 44px; }
+.version-restore { border-color: var(--gold-border); color: var(--gold); }
+.version-badge { font-size: .68rem; font-weight: 700; color: var(--gold); }
+.diff-view {
+  margin-top: 14px; padding: 12px; border: 1px solid var(--gold-border);
+  border-radius: var(--radius-md); background: rgb(0 0 0 / .22);
+  animation: diff-in .32s cubic-bezier(.2,.8,.2,1) both;
+}
+[data-theme="light"] .diff-view { background: rgb(255 255 255 / .55); }
+@keyframes diff-in { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: none; } }
+.diff-view[hidden] { display: none; }
+.diff-view.closing { animation: diff-out .18s ease both; pointer-events: none; }
+@keyframes diff-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(.995); } }
+.diff-heading-row { margin-bottom: 6px; }
+.diff-heading { font-size: .92rem; overflow-wrap: anywhere; }
+#diff-close { min-height: 44px; flex-shrink: 0; }
+.diff-summary { font-size: .82rem; line-height: 1.5; color: var(--text-2); margin-bottom: 10px; overflow-wrap: anywhere; }
+.diff-lines {
+  max-height: 420px; overflow: auto; border: 1px solid var(--surface-border);
+  border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: .8rem; line-height: 1.55;
+}
+.diff-line { padding: 3px 10px; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid transparent; }
+.diff-add { background: var(--gold-soft); border-left-color: var(--gold); }
+.diff-remove { background: var(--accent-soft); border-left-color: var(--accent); }
+.diff-same { color: var(--text-2); }
+.diff-note { color: var(--gold); font-family: var(--font-sans); font-weight: 700; }
+@media (max-width: 560px) {
+  .version-item { align-items: stretch; flex-direction: column; }
+  .version-actions { justify-content: stretch; }
+  .version-actions .btn { flex: 1; }
+  .diff-heading-row { flex-direction: column; align-items: stretch; }
+}
+
+/* ---------- First-run clarity (immediately usable, no clutter) ---------- */
+.first-run {
+  margin-bottom: 12px; padding: 12px 14px; font-size: .88rem; line-height: 1.55;
+  color: var(--text-1); background: var(--gold-soft);
+  border: 1px solid var(--gold-border); border-radius: var(--radius-md);
+  animation: version-in .38s cubic-bezier(.2,.8,.2,1) both;
+}
+.first-run[hidden] { display: none; }
+.first-run strong { color: var(--gold); }
+/* On desktop every panel is visible at once, so per-panel Back buttons are
+   clutter; they appear only in the stacked layout where they navigate. */
+@media (min-width: 981px) {
+  .panel .back-btn { display: none; }
+}
+/* No content-visibility on rows: row height varies (tags, version
+   badges), so the fixed intrinsic-size estimate made the scrollbar
+   and scroll position jump as rows rendered. Lists are already
+   bounded (100 library rows, 20 versions, 12 history entries), so
+   plain layout is both stable and fast enough. */
+
+/* ---------- Pro & Support (honest placeholders, FORGE gold/red) ---------- */
+.pro-panel {
+  border-color: var(--gold-border);
+  animation: version-in .42s cubic-bezier(.2,.8,.2,1) both;
+}
+.pro-panel .panel-heading { margin: 0; }
+.pro-status-pill {
+  margin-left: auto; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--gold-border); background: var(--gold-soft);
+  color: var(--gold); font-size: .74rem; font-weight: 800; letter-spacing: .03em;
+  white-space: nowrap;
+}
+.pro-status-pill[data-status="active"] { background: var(--gold); color: #161106; }
+.pro-intro { margin-top: 10px; font-size: .92rem; line-height: 1.6; color: var(--text-2); }
+.pro-intro strong { color: var(--text-1); }
+.pro-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px; margin-top: 14px;
+}
+.pro-card {
+  padding: 14px; border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md); background: var(--btn-ghost-bg);
+  transition: border-color var(--transition), transform var(--transition);
+}
+.pro-card:hover { border-color: var(--gold-border); transform: translateY(-2px); }
+.pro-card .panel-title { margin-top: 0; }
+.pro-card-planned { border-style: dashed; }
+.pro-feature-list { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: .88rem; line-height: 1.45; }
+.pro-feature-list li { padding-left: 22px; position: relative; }
+.pro-feature-list li::before {
+  content: "✓"; position: absolute; left: 0; color: var(--gold); font-weight: 800;
+}
+.pro-card-planned .pro-feature-list li::before { content: "☆"; color: var(--accent); }
+.pro-note { margin-top: 10px; font-size: .84rem; line-height: 1.55; color: var(--text-2); }
+.pro-note strong { color: var(--text-1); }
+.pro-support-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pro-support-actions .btn { min-height: 44px; }
+.btn[disabled] { opacity: .55; cursor: not-allowed; transform: none !important; }
+.pro-warning {
+  margin-top: 12px; padding: 10px 12px; font-size: .8rem; line-height: 1.5;
+  color: var(--text-1); background: var(--accent-soft);
+  border: 1px solid rgb(229 9 20 / .4); border-radius: var(--radius-sm);
+}
+.pro-license { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--gold-border); }
+.pro-license .pro-note { margin-top: 0; }
+.pro-license-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.license-key-input {
+  flex: 1 1 260px; min-width: 0; min-height: 44px; padding: 10px 12px;
+  border-radius: var(--radius-sm); border: 1px solid var(--surface-border);
+  background: var(--btn-ghost-bg); color: var(--text-1);
+  font-family: var(--font-mono); font-size: .95rem; letter-spacing: .04em;
+  text-transform: uppercase; outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.license-key-input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.license-key-input[aria-invalid="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pro-license-row .btn { min-height: 44px; }
+.pro-license-result { margin-top: 10px; font-size: .88rem; line-height: 1.55; color: var(--text-2); }
+.pro-license-result:empty { display: none; }
+.pro-license-result[data-kind="error"] { color: #ff8a92; }
+[data-theme="light"] .pro-license-result[data-kind="error"] { color: #a30410; }
+.pro-license-result[data-kind="info"] { color: var(--gold); }
+@media (max-width: 980px) { .pro-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) {
+  .pro-license-row .btn { flex: 1 1 100%; }
+  .pro-status-pill { margin-left: 0; }
+}
+
+/* ---------- Reduced motion (single unified block) ----------
+   One block governs every animation/transition in the app; JS reads
+   the same media query (prefersReducedMotion in app.js) for scroll
+   behavior, entrance assignment, and exit timing. The guide dialog
+   carries the matching block in guide.js. Nonessential motion is
+   removed entirely, not merely shortened, and hover/active
+   transforms do not jump either. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .btn:hover, .icon-btn:hover, .app-menu a:hover, .app-menu > button:hover,
+  .lib-fav:hover, .lib-delete:hover, .lib-dup:hover, .tag-chip:hover,
+  .toast-action:hover, .version-item:hover, .pro-card:hover,
+  .arj-guide-button:hover {
+    transform: none !important;
+  }
 }

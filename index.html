@@ -40,6 +40,8 @@
         <a href="#editor-panel" data-nav-target="editor-panel">✏️ Editor</a>
         <a href="#library-panel" data-nav-target="library-panel">📚 Library</a>
         <a href="#preview-panel" data-nav-target="preview-panel">👁️ Preview &amp; history</a>
+        <a href="#version-panel" data-nav-target="version-panel">🕘 Version history</a>
+        <a href="#pro-panel" data-nav-target="pro-panel">★ Pro &amp; Support</a>
         <button id="menu-new-prompt" type="button">＋ New prompt</button>
         <button id="menu-guide" type="button">📖 Complete guide</button>
         <button id="menu-back" type="button">← Back</button>
@@ -82,6 +84,11 @@
           <h2 id="editor-heading" class="panel-heading">Editor</h2>
           <button class="btn btn-ghost btn-tiny back-btn" id="editor-back-btn" type="button">← Back</button>
         </div>
+        <p class="first-run" id="first-run" hidden>
+          <strong>Start in 3 steps:</strong> 1) Pick a built-in template or write your own below.
+          2) Fill in the variables. 3) Press <strong>Copy</strong> and paste it into any AI chat.
+          Press <strong>Save</strong> to keep a prompt in your library.
+        </p>
         <label class="visually-hidden" for="prompt-title">Prompt title</label>
         <input type="text" id="prompt-title" class="title-input" placeholder="Untitled prompt" maxlength="80" />
         <div class="editor-meta-row">
@@ -100,10 +107,26 @@
         <div id="vars-form" class="vars-form" aria-label="Variables"></div>
         <div class="editor-actions">
           <button class="btn btn-ghost" id="save-btn" type="button">💾 Save</button>
-          <button class="btn btn-ghost" id="duplicate-btn" type="button">⧉ Duplicate</button>
-          <button class="btn btn-ghost" id="txt-btn" type="button">⬇ .txt</button>
+          <button class="btn btn-ghost" id="duplicate-btn" type="button" title="Save an independent copy of this prompt to your library">⧉ Save copy</button>
+          <button class="btn btn-ghost" id="txt-btn" type="button" title="Download the filled prompt as a text file">⬇ Export .txt</button>
           <button class="btn btn-primary" id="copy-btn" type="button">📋 Copy</button>
         </div>
+        <section class="version-panel" id="version-panel" aria-labelledby="version-heading" tabindex="-1">
+          <div class="panel-heading-row version-heading-row">
+            <h3 class="panel-title version-heading" id="version-heading">Version history <span id="version-count" class="count-badge"></span></h3>
+            <button class="btn btn-ghost btn-tiny back-btn" type="button" data-back-to="editor-panel">← Back to editor</button>
+          </div>
+          <p class="version-note" id="version-note">Save a prompt, then edit and save it again — each previous saved version is kept here (up to 20) for compare and restore.</p>
+          <ul class="version-list" id="version-list"></ul>
+          <div class="diff-view" id="diff-view" hidden>
+            <div class="panel-heading-row diff-heading-row">
+              <h4 class="diff-heading" id="diff-heading">Compare</h4>
+              <button class="btn btn-ghost btn-tiny" id="diff-close" type="button">✕ Close compare</button>
+            </div>
+            <p class="diff-summary" id="diff-summary" role="status"></p>
+            <div class="diff-lines" id="diff-lines" aria-label="Line-by-line differences"></div>
+          </div>
+        </section>
       </section>
 
       <aside class="panel preview-panel" id="preview-panel" aria-labelledby="preview-heading" tabindex="-1">
@@ -124,15 +147,82 @@
         </div>
         <ul class="history-list" id="history-list"></ul>
         <p class="history-empty" id="history-empty">Nothing copied yet.</p>
-        <h3 class="panel-title">Library data</h3>
+        <h3 class="panel-title">Backup</h3>
         <div class="library-io">
-          <button class="btn btn-ghost btn-tiny" id="export-btn" type="button">Export library</button>
-          <button class="btn btn-ghost btn-tiny" id="import-btn" type="button">Import library</button>
+          <button class="btn btn-ghost btn-tiny" id="export-btn" type="button">Export backup</button>
+          <button class="btn btn-ghost btn-tiny" id="import-btn" type="button">Import backup</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden />
         </div>
         <button class="btn btn-danger btn-tiny delete-data-btn" id="delete-data-btn" type="button">Delete all local data</button>
       </aside>
     </div>
+
+    <section class="panel pro-panel" id="pro-panel" aria-labelledby="pro-heading" tabindex="-1">
+      <div class="panel-heading-row">
+        <h2 id="pro-heading" class="panel-heading">★ Pro &amp; Support</h2>
+        <span class="pro-status-pill" id="pro-status-pill">Free plan</span>
+        <button class="btn btn-ghost btn-tiny back-btn" type="button" data-back-to="editor-panel">← Back to editor</button>
+      </div>
+      <p class="pro-intro">
+        PromptForge is <strong>free and fully useful today</strong>: every feature in this app —
+        library, variables, version history, backup, offline use — is free, with no account and
+        no limits added to push an upgrade. <strong>PromptForge Pro is not available for purchase
+        yet.</strong> No payment is taken in this app, and nothing below can charge you.
+      </p>
+      <div class="pro-grid">
+        <div class="pro-card">
+          <h3 class="panel-title">Free — available now</h3>
+          <ul class="pro-feature-list" id="pro-free-list">
+            <li data-feature-id="prompt-library">Prompt library, tags, favorites, and search</li>
+            <li data-feature-id="variables-preview">Variables, live preview, copy, and .txt export</li>
+            <li data-feature-id="version-history">Version history with compare and restore</li>
+            <li data-feature-id="backup-import-export">Backup export and validated import</li>
+            <li data-feature-id="offline-pwa">Offline use after first load, no account</li>
+          </ul>
+        </div>
+        <div class="pro-card pro-card-planned">
+          <h3 class="panel-title">Pro — planned, not available yet</h3>
+          <ul class="pro-feature-list" id="pro-planned-list">
+            <li data-feature-id="curated-prompt-packs">Curated prompt packs by A.R.J</li>
+            <li data-feature-id="batch-tools">Batch tools: bulk tagging and extra export formats</li>
+            <li data-feature-id="priority-support">Priority support from A.R.J</li>
+          </ul>
+          <p class="pro-note">These are plans, not finished features. There is no price and no
+            checkout until A.R.J announces Pro with a real payment provider.</p>
+        </div>
+        <div class="pro-card">
+          <h3 class="panel-title">Support A.R.J</h3>
+          <p class="pro-note">Sponsorship and crypto payment are <strong>coming soon</strong> —
+            placeholders only. No sponsor page and no crypto wallet address have been published
+            yet.</p>
+          <div class="pro-support-actions">
+            <button class="btn btn-ghost" id="sponsor-btn" type="button" disabled aria-disabled="true" title="Sponsor page is not published yet">Sponsor — coming soon</button>
+            <button class="btn btn-ghost" id="crypto-btn" type="button" disabled aria-disabled="true" title="No crypto wallet address has been published yet">Crypto payment — coming soon</button>
+          </div>
+          <p class="pro-warning">Never send money or crypto to any address or page claiming to be
+            PromptForge or A.R.J unless it is linked from this app or the official repository.</p>
+        </div>
+      </div>
+      <div class="pro-license">
+        <h3 class="panel-title">License key activation</h3>
+        <p class="pro-note" id="pro-license-note">
+          Already have a key from A.R.J? You can check its format here
+          (<code>PF-XXXX-XXXX-XXXX-XXXX</code>). License verification is not configured yet, so
+          activation cannot complete today: your key is <strong>not stored</strong>, not sent
+          anywhere, and checking it never charges you. Current status:
+          <strong id="pro-entitlement-status">Free plan — no Pro entitlement on this device.</strong>
+        </p>
+        <div class="pro-license-row">
+          <label class="visually-hidden" for="license-key-input">License key</label>
+          <input type="text" id="license-key-input" class="license-key-input"
+                 placeholder="PF-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters"
+                 spellcheck="false" maxlength="32" aria-describedby="license-key-result" />
+          <button class="btn btn-primary" id="license-activate-btn" type="button">Check key</button>
+          <button class="btn btn-ghost" id="license-remove-btn" type="button" hidden>Remove Pro state from this device</button>
+        </div>
+        <p class="pro-license-result" id="license-key-result" role="status" aria-live="polite"></p>
+      </div>
+    </section>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden>
       <span id="toast-text"></span>
@@ -144,7 +234,8 @@
         By
         <a href="https://github.com/ARJ-CODEX" target="_blank" rel="noopener">A.R.J</a>
         · Offline after first load — no API key, no tracking ·
-        <a href="https://github.com/ARJ-CODEX/promptforge" target="_blank" rel="noopener">Source code</a>
+        <a href="https://github.com/ARJ-CODEX/promptforge" target="_blank" rel="noopener">Source code</a> ·
+        <a href="#pro-panel" data-nav-target="pro-panel">Pro &amp; Support</a>
       </p>
     </footer>
   </main>

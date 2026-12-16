@@ -17,13 +17,15 @@
 
 - 📚 **Built-in starter templates** — code review, debugging, blog writing, emails, learning, AI-image prompts, translation, summarizing
 - ✏️ **Variables** — write `{{anything}}` in your template and a form field appears instantly; `{{name:default}}` pre-fills a value and `{{name:a|b|c}}` becomes a dropdown
-- ⚡ **Live preview** — see the final prompt update as you type, with filled vs. missing variables highlighted
-- 💾 **My Prompts library** — save, duplicate (with Undo on delete), favorite, tag, sort, and filter your own prompt collection; each prompt has an editable icon
+- ⚡ **Live preview** — see the final prompt update as you type, with filled vs. missing variables highlighted (display truncated at 12,000 characters for very large templates; copy/export/statistics always use the full text)
+- 💾 **My Prompts library** — save, save a copy (with Undo on delete), favorite, tag, sort, and filter your own prompt collection; each prompt has an editable icon
 - 🔎 **Ranked multi-word search** — matches titles, tags, and template text, with favorites-only and tag-chip filters; large libraries render at most 100 matches at a time so typing stays smooth
+- 🕘 **Version history with compare & restore** — every save over a prompt keeps the previous version (up to 20, exact text preserved); compare any version line-by-line with the current editor text and restore it reversibly, with Undo
 - 🕘 **Recent copies** — your last 12 copied prompts with tags and variable values, restorable with one click and clearable at any time
 - 📊 **Live stats** — characters, words, and a rough token estimate before you paste into an AI chat
-- 📤 **Import / Export** — back up or share your whole library as a JSON file (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
+- 📤 **Import / Export** — back up or share your whole library as a JSON file, including version history (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
 - 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined instead of overwritten, and storage failures are reported honestly
+- ★ **Pro & Support, honestly** — every current feature is free; Pro is planned but not available for purchase yet, sponsor/crypto are disabled placeholders (no wallet published), and license keys can only be format-checked locally until verification is configured — nothing can charge you
 - 🔒 **Offline after first load** — installable PWA with a service-worker app shell; no account, API key, or tracking
 
 ## Getting Started
@@ -38,6 +40,29 @@ npx serve .
 ```
 
 Or simply use the [live demo](https://arj-codex.github.io/promptforge).
+
+## ★ Pro & Support
+
+PromptForge is **free and fully useful today**: the library, variables, live
+preview, version history, backup import/export, and offline use are free, with
+no account and no upgrade limits.
+
+**PromptForge Pro is not available for purchase yet.** Planned Pro ideas
+(curated prompt packs by A.R.J, batch tools, priority support) are listed in
+the app's **★ Pro & Support** section as plans, not finished features. There
+is no price and no checkout.
+
+- **Sponsor / crypto payment:** coming soon — placeholders only. No sponsor
+  page and no crypto wallet address have been published yet, so both controls
+  are disabled. Never send money or crypto to any address claiming to be
+  PromptForge or A.R.J unless it is linked from the app or this repository.
+- **License keys:** the activation box validates the `PF-XXXX-XXXX-XXXX-XXXX`
+  format locally. License verification is not configured yet, so activation
+  cannot complete today; keys are never stored or sent, and checking one never
+  charges you. Entitlement/feature-flag architecture lives in `core.js`
+  (`FEATURES`, `COMMERCE`, `validateEntitlementState`, `resolveFeatureFlags`,
+  `planLicenseActivation`): stored Pro state is re-validated on every load and
+  safely falls back to the free plan when invalid or expired.
 
 ## ⌨️ Keyboard Shortcuts
 
@@ -59,7 +84,7 @@ Or simply use the [live demo](https://arj-codex.github.io/promptforge).
 promptforge/
 ├── index.html   # Markup
 ├── style.css    # Workbench styling (dark & light themes)
-├── core.js      # Tested validation, import, storage, search, and template logic
+├── core.js      # Tested validation, import, storage, search, template, and entitlement/feature-flag logic
 ├── app.js       # Browser UI, navigation, library, and history
 ├── guide.js     # Complete in-app user guide (generated from GUIDE.md)
 ├── GUIDE.md     # Complete user guide
@@ -79,7 +104,6 @@ The complete guide is in [GUIDE.md](GUIDE.md) and inside the app (📖 Guide but
 
 ## 🗺 Roadmap
 
-- 🔤 Prompt "diff" compare view
 - 🧩 Direct links for opening a prepared prompt in an AI chat service
 
 ## ™ Trademark & Branding

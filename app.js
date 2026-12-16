@@ -64,21 +64,79 @@ const themeIcon = $("theme-icon");
 const toastEl = $("toast");
 const toastText = $("toast-text");
 const toastAction = $("toast-action");
+const firstRun = $("first-run");
+const versionList = $("version-list");
+const versionCount = $("version-count");
+const versionNote = $("version-note");
+const diffView = $("diff-view");
+const diffHeading = $("diff-heading");
+const diffSummary = $("diff-summary");
+const diffLinesEl = $("diff-lines");
+let comparedVersionId = null;
+let diffExitTimer = 0;
+let entitlement = { ...Core.FREE_ENTITLEMENT, features: [] };
+const proStatusPill = $("pro-status-pill");
+const proEntitlementStatus = $("pro-entitlement-status");
+const licenseKeyInput = $("license-key-input");
+const licenseKeyResult = $("license-key-result");
+const licenseRemoveBtn = $("license-remove-btn");
 const menuToggle = $("menu-toggle");
 const appMenu = $("app-menu");
 
+/* ---------- Motion: one reduced-motion source of truth ----------
+ * CSS has a single matching @media (prefers-reduced-motion: reduce)
+ * block at the end of style.css; JS reads the same query here for
+ * scroll behavior, entrance assignment, and exit timing, so the two
+ * can never drift apart. Entrance motion is transform/opacity only
+ * and is limited to the first ENTER_LIMIT rows of a list, only when
+ * the view actually changes (first render, sort/filter change, a
+ * different prompt's versions) — never replayed for every row on
+ * search typing, favorite toggles, or editor loads. */
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+const prefersReducedMotion = () => reducedMotionQuery.matches;
+const ENTER_LIMIT = 12;
+function markEnter(el, index, animate) {
+  if (!animate || index < 0 || index >= ENTER_LIMIT || prefersReducedMotion()) return;
+  el.classList.add("enter");
+  el.style.animationDelay = `${Math.min(index, ENTER_LIMIT - 1) * 18}ms`;
+}
+// Exit motion helper: run the CSS exit, then hide. Reduced motion (or
+// a missing element) hides immediately; the returned timer lets a
+// reopen cancel a pending hide.
+function exitThenHide(el, durationMs, hide) {
+  if (!el || prefersReducedMotion() || durationMs <= 0) {
+    if (el) el.classList.remove("closing");
+    hide();
+    return 0;
+  }
+  el.classList.add("closing");
+  return setTimeout(() => {
+    el.classList.remove("closing");
+    hide();
+  }, durationMs);
+}
+
 /* ---------- Toast (with optional one-shot action such as Undo) ---------- */
 let toastTimer = null;
+let toastExitTimer = 0;
 let toastActionHandler = null;
 function hideToast() {
   clearTimeout(toastTimer);
   toastTimer = null;
   toastActionHandler = null;
   toastEl.classList.remove("show");
-  toastEl.hidden = true;
-  toastAction.hidden = true;
+  // Exit motion: fade/slide out (transform/opacity) before hiding,
+  // instead of vanishing. A new toast cancels the pending hide.
+  clearTimeout(toastExitTimer);
+  toastExitTimer = exitThenHide(toastEl, 260, () => {
+    toastEl.hidden = true;
+    toastAction.hidden = true;
+  });
 }
 function toast(msg, action) {
+  clearTimeout(toastExitTimer);
+  toastExitTimer = 0;
+  toastEl.classList.remove("closing");
   toastText.textContent = msg;
   toastActionHandler = action && typeof action.handler === "function" ? action.handler : null;
   toastAction.hidden = !toastActionHandler;
@@ -153,20 +211,29 @@ function pushEditorHistory() {
 function focusPanel(id) {
   const panel = $(id);
   if (!panel) return;
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  panel.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
   panel.focus({ preventScroll: true });
 }
 
+let menuExitTimer = 0;
+const isMenuOpen = () => !appMenu.hidden && !appMenu.classList.contains("closing");
 function setMenuOpen(open, returnFocus) {
-  appMenu.hidden = !open;
+  clearTimeout(menuExitTimer);
+  menuExitTimer = 0;
   menuToggle.setAttribute("aria-expanded", String(open));
   menuToggle.setAttribute("aria-label", open ? "Close navigation menu" : "Open navigation menu");
   if (open) {
+    appMenu.classList.remove("closing");
+    appMenu.hidden = false;
     const first = appMenu.querySelector("a, button");
     if (first) first.focus();
-  } else if (returnFocus) {
-    menuToggle.focus();
+  } else {
+    if (returnFocus) menuToggle.focus();
+    if (!appMenu.hidden) {
+      // Exit motion mirrors menu-in; focus and ARIA update immediately,
+      // only the visual hide waits for the short animation.
+      menuExitTimer = exitThenHide(appMenu, 170, () => { appMenu.hidden = true; });
+    }
   }
 }
 
@@ -209,6 +276,7 @@ function persistDraft() {
 }
 
 let previewFrame = 0;
+let previewTimer = 0;
 let persistTimer = 0;
 function schedulePersistDraft() {
   clearTimeout(persistTimer);
@@ -219,11 +287,19 @@ function schedulePersistDraft() {
 }
 
 function schedulePreview() {
-  if (previewFrame) return;
-  previewFrame = requestAnimationFrame(() => {
-    previewFrame = 0;
-    renderPreview();
-  });
+  if (previewFrame || previewTimer) return;
+  const run = () => {
+    previewTimer = 0;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0;
+      renderPreview();
+    });
+  };
+  // Small templates preview on the next frame. Very large ones are
+  // debounced briefly so fast typing does not queue a long preview
+  // task per keystroke; the render itself is also capped (core.js).
+  if (draft.template.length > 20000) previewTimer = setTimeout(run, 120);
+  else run();
 }
 
 function loadIntoEditor(prompt, options) {
@@ -239,10 +315,13 @@ function loadIntoEditor(prompt, options) {
   tagsInput.value = Core.formatTags(draft.tags);
   templateText.value = draft.template;
   dirty = Boolean(opts.dirty);
-  renderVars();
+  comparedVersionId = null;
+  if (diffView) { clearTimeout(diffExitTimer); diffView.classList.remove("closing"); diffView.hidden = true; }
+  renderVars(true);
   schedulePreview();
   persistDraft();
   renderLibrary();
+  renderVersions();
 }
 
 function onEditorInput() {
@@ -257,7 +336,12 @@ function onEditorInput() {
   schedulePersistDraft();
 }
 
-function renderVars() {
+let lastVarsTemplate = null;
+function renderVars(force) {
+  // Title/tag/icon keystrokes do not change the variable form; parsing
+  // a possibly 100k template for them was wasted work per keystroke.
+  if (!force && draft.template === lastVarsTemplate) return;
+  lastVarsTemplate = draft.template;
   const variables = Core.parseVariables(draft.template);
   const existing = new Map(
     [...varsForm.querySelectorAll("[data-variable]")].map((field) => [field.dataset.variable, field])
@@ -354,32 +438,61 @@ function renderVars() {
   });
 }
 
+let lastPreviewTemplate = null;
+let lastPreviewValues = null;
 function renderPreview() {
+  // Skip identical renders (for example a scheduled frame landing
+  // after the same state was already painted).
+  const valueKeys = Object.keys(values);
+  if (
+    draft.template === lastPreviewTemplate &&
+    lastPreviewValues &&
+    valueKeys.length === Object.keys(lastPreviewValues).length &&
+    valueKeys.every((key) => values[key] === lastPreviewValues[key])
+  ) return;
+  lastPreviewTemplate = draft.template;
+  lastPreviewValues = { ...values };
+
   if (!draft.template) {
-    previewBox.innerHTML = "";
+    previewBox.textContent = "";
     const placeholder = document.createElement("span");
     placeholder.className = "preview-placeholder";
     placeholder.textContent = "Your filled prompt will appear here as you type.";
     previewBox.appendChild(placeholder);
-  } else {
-    const specs = new Map(Core.parseVariables(draft.template).map((v) => [v.name, v]));
-    const escaped = Core.escapeHtml(draft.template);
-    // The preview box uses white-space: pre-wrap, so newlines must stay as
-    // text; adding <br> as well would double every line break.
-    previewBox.innerHTML = escaped.replace(Core.VAR_RE, (whole, rawName) => {
-      const variable = specs.get(rawName.trim());
-      const value = values[rawName.trim()] ?? "";
-      const shown = String(value).trim() && (!variable || !variable.choices.length || variable.choices.includes(value))
-        ? value
-        : variable
-          ? variable.choices[0] || variable.defaultValue
-          : "";
-      if (!String(shown).trim()) return `<span class="empty">${Core.escapeHtml(whole)}</span>`;
-      return `<span class="filled">${Core.escapeHtml(shown)}</span>`;
-    });
+    statChars.textContent = "0";
+    statWords.textContent = "0";
+    statTokens.textContent = "~0";
+    return;
   }
 
-  const stats = Core.textStats(Core.fillTemplate(draft.template, values));
+  // One capped pass builds the highlighted segments; the full filled
+  // text still drives exact statistics, and copy/export always use
+  // the complete prompt. Segments are DOM text nodes, never
+  // innerHTML, so template/value markup can never execute. The box
+  // uses white-space: pre-wrap, so newlines stay as text.
+  const model = Core.previewModel(draft.template, values, Core.LIMITS.previewChars);
+  const fragment = document.createDocumentFragment();
+  for (const segment of model.segments) {
+    if (segment.kind === "text") {
+      fragment.appendChild(document.createTextNode(segment.text));
+    } else {
+      const span = document.createElement("span");
+      span.className = segment.kind;
+      span.textContent = segment.text;
+      fragment.appendChild(span);
+    }
+  }
+  if (model.truncated) {
+    const note = document.createElement("span");
+    note.className = "preview-truncated";
+    note.textContent =
+      `\n\n[Preview truncated at ${Core.LIMITS.previewChars.toLocaleString("en-US")} characters ` +
+      "for performance. Copy and Export use the full prompt.]";
+    fragment.appendChild(note);
+  }
+  previewBox.replaceChildren(fragment);
+
+  const stats = Core.textStats(model.filled);
   statChars.textContent = stats.chars.toLocaleString("en-US");
   statWords.textContent = stats.words.toLocaleString("en-US");
   statTokens.textContent = `~${stats.tokens.toLocaleString("en-US")}`;
@@ -454,16 +567,21 @@ async function copyPrompt() {
   } else {
     toast("Copied to clipboard ✓");
   }
-  renderHistory();
+  renderHistory({ animateCount: 1 });
 }
 
-function renderHistory() {
+function renderHistory(options) {
+  const animateCount = options && Number.isFinite(options.animateCount) ? options.animateCount : 0;
   historyList.innerHTML = "";
   historyEmpty.hidden = history.length > 0;
+  const fragment = document.createDocumentFragment();
 
-  for (const item of history) {
+  history.forEach((item, index) => {
     const li = document.createElement("li");
     li.className = "history-item";
+    // Only the requested leading rows enter (first load / a new copy);
+    // re-renders never replay the whole list.
+    markEnter(li, index, index < animateCount);
 
     const open = document.createElement("button");
     open.type = "button";
@@ -498,8 +616,176 @@ function renderHistory() {
     });
 
     li.appendChild(open);
-    historyList.appendChild(li);
+    fragment.appendChild(li);
+  });
+  historyList.appendChild(fragment);
+}
+
+
+/* ---------- Prompt version history, compare, and restore ---------- */
+function currentSavedPrompt() {
+  return editingId ? library.find((prompt) => prompt.id === editingId) || null : null;
+}
+
+function formatVersionDate(savedAt) {
+  if (!savedAt) return "Imported version";
+  try {
+    return new Date(savedAt).toLocaleString("en-US", {
+      year: "numeric", month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit",
+    });
+  } catch {
+    return "Saved version";
   }
+}
+
+let lastVersionsSignature = null;
+function renderVersions() {
+  if (!versionList) return;
+  const prompt = currentSavedPrompt();
+  const versions = prompt ? Core.validateVersions(prompt.versions, uid, prompt) : [];
+  // Rebuilding identical version rows on every editor load replayed
+  // their entrance animation; skip when nothing visible changed.
+  const signature = prompt
+    ? `${prompt.id}|${prompt.title}|${versions.map((v) => `${v.id}:${v.savedAt}`).join(",")}`
+    : "none";
+  const viewChanged = signature !== lastVersionsSignature;
+  if (!viewChanged) return;
+  lastVersionsSignature = signature;
+  versionCount.textContent = versions.length ? String(versions.length) : "";
+  versionList.innerHTML = "";
+  if (!prompt) {
+    versionNote.textContent = "Save this prompt first. Later edits keep each previous saved version here (up to 20) for compare and restore.";
+    return;
+  }
+  if (!versions.length) {
+    versionNote.textContent = "No earlier versions yet. Edit this saved prompt and save again — the version you replace will appear here.";
+    return;
+  }
+  versionNote.textContent = "Compare any earlier version with the current editor text, or restore it. Restoring keeps the replaced version here, so it is reversible.";
+  const fragment = document.createDocumentFragment();
+  versions.forEach((version, index) => {
+    const li = document.createElement("li");
+    li.className = "version-item";
+    markEnter(li, index, viewChanged && index < 8);
+    const meta = document.createElement("div");
+    meta.className = "version-meta";
+    const title = document.createElement("span");
+    title.className = "version-title";
+    // All user/imported text goes through textContent, never innerHTML.
+    title.textContent = `${version.icon} ${version.title}`;
+    const when = document.createElement("span");
+    when.className = "version-time";
+    when.textContent = `Version ${versions.length - index} · ${formatVersionDate(version.savedAt)}`;
+    const preview = document.createElement("span");
+    preview.className = "version-preview";
+    preview.textContent = version.template.replace(/\s+/g, " ").trim().slice(0, 140);
+    meta.append(title, when, preview);
+    const actions = document.createElement("div");
+    actions.className = "version-actions";
+    const compare = document.createElement("button");
+    compare.type = "button";
+    compare.className = "btn btn-ghost btn-tiny";
+    compare.textContent = "Compare";
+    compare.setAttribute("aria-label", `Compare version ${versions.length - index} of ${prompt.title} with current editor text`);
+    compare.addEventListener("click", () => showVersionDiff(version));
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "btn btn-ghost btn-tiny version-restore";
+    restore.textContent = "Restore";
+    restore.setAttribute("aria-label", `Restore version ${versions.length - index} of ${prompt.title}`);
+    restore.addEventListener("click", () => restorePromptVersion(version.id));
+    actions.append(compare, restore);
+    li.append(meta, actions);
+    fragment.appendChild(li);
+  });
+  versionList.appendChild(fragment);
+}
+
+function closeDiff() {
+  comparedVersionId = null;
+  if (diffView.hidden) return;
+  clearTimeout(diffExitTimer);
+  diffExitTimer = exitThenHide(diffView, 180, () => { diffView.hidden = true; });
+}
+
+function showVersionDiff(version) {
+  clearTimeout(diffExitTimer);
+  diffView.classList.remove("closing");
+  comparedVersionId = version.id;
+  const lines = Core.diffLines(version.template, draft.template);
+  const stats = Core.diffStats(lines);
+  diffHeading.textContent = `Compare: “${version.title}” (${formatVersionDate(version.savedAt)}) → current editor`;
+  const metaChanges = [];
+  if (version.title !== draft.title.trim()) metaChanges.push(`title “${version.title}” → “${draft.title.trim() || "Untitled prompt"}”`);
+  if (Core.formatTags(version.tags) !== Core.formatTags(draft.tags)) {
+    metaChanges.push(`tags “${Core.formatTags(version.tags) || "none"}” → “${Core.formatTags(draft.tags) || "none"}”`);
+  }
+  if ((version.icon || "") !== (draft.icon || "")) metaChanges.push(`icon ${version.icon} → ${draft.icon || "⭐"}`);
+  diffSummary.textContent =
+    `${stats.added} line${stats.added === 1 ? "" : "s"} added, ${stats.removed} removed, ${stats.unchanged} unchanged. ` +
+    "Lines marked − are only in the saved version; lines marked + are only in the current editor." +
+    (metaChanges.length ? ` Also changed: ${metaChanges.join("; ")}.` : "");
+  diffLinesEl.innerHTML = "";
+  const fragment = document.createDocumentFragment();
+  const MAX_DIFF_ROWS = 1000;
+  for (const line of lines.slice(0, MAX_DIFF_ROWS)) {
+    const row = document.createElement("div");
+    row.className = `diff-line diff-${line.type}`;
+    const sign = line.type === "add" ? "+ " : line.type === "remove" ? "− " : "  ";
+    row.textContent = sign + line.text;
+    fragment.appendChild(row);
+  }
+  if (lines.length > MAX_DIFF_ROWS) {
+    const note = document.createElement("div");
+    note.className = "diff-line diff-note";
+    note.textContent = `… ${lines.length - MAX_DIFF_ROWS} more lines not shown. Restore or export to inspect the full exact text.`;
+    fragment.appendChild(note);
+  }
+  diffLinesEl.appendChild(fragment);
+  diffView.hidden = false;
+  diffView.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+}
+
+function restorePromptVersion(versionId) {
+  const prompt = currentSavedPrompt();
+  if (!prompt) return;
+  if (!confirmDiscard()) return;
+  const version = Core.validateVersions(prompt.versions, uid, prompt).find((item) => item.id === versionId);
+  if (!version) {
+    toast("That version is no longer available ⚠️");
+    renderVersions();
+    return;
+  }
+  if (!confirm(`Restore “${version.title}” from ${formatVersionDate(version.savedAt)}? The current saved version will be kept in version history.`)) return;
+  const restored = Core.restoreVersion(prompt, versionId, uid, Date.now());
+  if (!restored) {
+    toast("Restore could not be prepared ⚠️");
+    return;
+  }
+  const previousLibrary = library;
+  const nextLibrary = library.map((item) => (item.id === prompt.id ? restored : item));
+  if (!saveJSON("promptforge.library", nextLibrary)) {
+    toast("Restore was not saved — local storage is unavailable or full ⚠️");
+    return;
+  }
+  library = nextLibrary;
+  const keptValues = { ...values };
+  loadIntoEditor(restored, { keepId: true, values: keptValues });
+  focusPanel("editor-panel");
+  toast("Version restored ✓", {
+    label: "Undo",
+    handler: () => {
+      if (!saveJSON("promptforge.library", previousLibrary)) {
+        toast("Undo could not be saved ⚠️");
+        return;
+      }
+      library = previousLibrary;
+      const original = library.find((item) => item.id === prompt.id);
+      if (original) loadIntoEditor(original, { keepId: true, values: keptValues });
+      toast("Restore undone ✓");
+    },
+  });
 }
 
 /* ---------- Library ---------- */
@@ -530,7 +816,17 @@ function saveToLibrary() {
     template: draft.template,
     createdAt: existing ? existing.createdAt || now : now,
     updatedAt: now,
+    versions: [],
   };
+  if (existing && Core.contentFingerprint(existing) === Core.contentFingerprint(entry)) {
+    dirty = false;
+    persistDraft();
+    renderVersions();
+    toast("No changes to save ✓");
+    return;
+  }
+  // The replaced saved content becomes the newest restorable version.
+  entry.versions = existing ? Core.versionsAfterSave(existing, entry, uid, now) : [];
 
   const nextLibrary = existing
     ? library.map((prompt) => (prompt.id === existing.id ? entry : prompt))
@@ -546,7 +842,8 @@ function saveToLibrary() {
   dirty = false;
   persistDraft();
   renderLibrary();
-  toast(existing ? "Prompt updated ✓" : "Saved to library 💾");
+  renderVersions();
+  toast(existing ? "Prompt updated — previous version kept ✓" : "Saved to library 💾");
 }
 
 function duplicateCurrent() {
@@ -625,6 +922,7 @@ function deletePrompt(id) {
   library = nextLibrary;
   if (editingId === id) editingId = null;
   renderLibrary();
+  renderVersions();
   persistDraft();
   toast(`Deleted “${prompt.title}” 🗑️`, {
     label: "Undo",
@@ -637,6 +935,7 @@ function deletePrompt(id) {
       }
       library = restored;
       renderLibrary({ focusId: prompt.id, focusKind: "open" });
+      renderVersions();
       toast("Delete undone ✓");
     },
   });
@@ -650,9 +949,10 @@ function newPrompt() {
   titleInput.focus();
 }
 
-function makeListItem(prompt, isMine) {
+function makeListItem(prompt, isMine, enterIndex) {
   const li = document.createElement("li");
   li.className = "lib-item" + (prompt.id === editingId ? " active" : "");
+  if (Number.isFinite(enterIndex) && enterIndex >= 0) markEnter(li, enterIndex, true);
 
   const open = document.createElement("button");
   open.type = "button";
@@ -692,6 +992,13 @@ function makeListItem(prompt, isMine) {
     text.appendChild(tagLine);
   }
 
+  const versionTotal = Array.isArray(prompt.versions) ? prompt.versions.length : 0;
+  if (isMine && versionTotal) {
+    const badge = document.createElement("span");
+    badge.className = "version-badge";
+    badge.textContent = `🕘 ${versionTotal} earlier version${versionTotal === 1 ? "" : "s"}`;
+    text.appendChild(badge);
+  }
   open.append(icon, text);
   open.addEventListener("click", () => {
     if (!confirmDiscard()) return;
@@ -752,12 +1059,18 @@ function setTagFilter(tag) {
   tagFilter = tag || "";
   activeFilter.hidden = !tagFilter;
   activeFilterTag.textContent = tagFilter;
-  renderLibrary();
+  renderLibrary({ animate: true });
   if (tagFilter) toast(`Filtering by tag “${tagFilter}”`);
 }
 
+let libraryRenderedOnce = false;
+let lastLibrarySignature = null;
+let searchTimer = 0;
 function renderLibrary(options) {
   const opts = options || {};
+  // A direct render supersedes any debounced search render.
+  clearTimeout(searchTimer);
+  searchTimer = 0;
   const cap = Core.LIMITS.renderEntries;
 
   const builtins = favoritesOnly
@@ -767,21 +1080,62 @@ function renderLibrary(options) {
     Core.searchPrompts(library, searchQuery, { favoritesOnly, tag: tagFilter }),
     sortMode
   );
-  // Rendering thousands of rows (each with buttons and animation) makes
-  // search typing jank; show the best matches and say how to narrow down.
+  // Rendering thousands of rows (each with buttons) makes search
+  // typing jank; show the best matches and say how to narrow down.
   const mine = mineAll.slice(0, cap);
+  const shownBuiltins = builtins.slice(0, cap);
+
+  myCount.textContent = library.length ? String(library.length) : "";
+  if (firstRun) firstRun.hidden = library.length > 0;
+  const filtering = Boolean(searchQuery || tagFilter || favoritesOnly);
+  resultStatus.textContent = filtering
+    ? `${mineAll.length} of your prompts match${favoritesOnly ? " (favorites only)" : ""}${tagFilter ? ` with tag “${tagFilter}”` : ""}.`
+    : "";
+
+  // Skip the DOM rebuild entirely when the visible rows are unchanged
+  // (editor loads, redundant search frames): rebuilding up to 108
+  // rows replayed entrance motion and dropped focus for no benefit.
+  const rowSignature = (prompt) =>
+    `${prompt.id}:${prompt.title}:${prompt.icon || ""}:${prompt.favorite ? 1 : 0}:` +
+    `${Core.sanitizeTags(prompt.tags).join(",")}:` +
+    `${Array.isArray(prompt.versions) ? prompt.versions.length : 0}`;
+  const signature = [
+    shownBuiltins.map(rowSignature).join("|"),
+    mine.map(rowSignature).join("|"),
+    mineAll.length,
+    editingId || "",
+    tagFilter.toLowerCase(),
+    favoritesOnly ? "fav" : "",
+    searchQuery ? "q" : "",
+  ].join("\u0000");
+  if (signature === lastLibrarySignature && libraryRenderedOnce) {
+    if (opts.focusId) {
+      const target = myList.querySelector(
+        `[data-prompt-id="${CSS.escape(opts.focusId)}"][data-focus-kind="${opts.focusKind || "open"}"]`
+      );
+      if (target) target.focus();
+    }
+    return;
+  }
+  lastLibrarySignature = signature;
+
+  // Entrance motion: first render and discrete view changes
+  // (sort / favorites / tag filter) animate at most ENTER_LIMIT rows
+  // across both lists. Search typing and row actions never replay it.
+  const animateRows = opts.animate === true || !libraryRenderedOnce;
+  libraryRenderedOnce = true;
+  let enterIndex = 0;
+  const nextEnter = () => (animateRows && enterIndex < ENTER_LIMIT ? enterIndex++ : -1);
 
   builtinList.innerHTML = "";
   myList.innerHTML = "";
   const builtinFragment = document.createDocumentFragment();
-  for (const prompt of builtins.slice(0, cap)) builtinFragment.appendChild(makeListItem(prompt, false));
+  for (const prompt of shownBuiltins) builtinFragment.appendChild(makeListItem(prompt, false, nextEnter()));
   builtinList.appendChild(builtinFragment);
 
   const myFragment = document.createDocumentFragment();
-  for (const prompt of mine) myFragment.appendChild(makeListItem(prompt, true));
+  for (const prompt of mine) myFragment.appendChild(makeListItem(prompt, true, nextEnter()));
   myList.appendChild(myFragment);
-
-  myCount.textContent = library.length ? String(library.length) : "";
 
   if (!mine.length) {
     const empty = document.createElement("li");
@@ -796,11 +1150,6 @@ function renderLibrary(options) {
     note.textContent = `Showing ${mine.length} of ${mineAll.length} matches — refine your search to see the rest.`;
     myList.appendChild(note);
   }
-
-  const filtering = Boolean(searchQuery || tagFilter || favoritesOnly);
-  resultStatus.textContent = filtering
-    ? `${mineAll.length} of your prompts match${favoritesOnly ? " (favorites only)" : ""}${tagFilter ? ` with tag “${tagFilter}”` : ""}.`
-    : "";
 
   if (opts.focusId) {
     const target = myList.querySelector(
@@ -864,6 +1213,7 @@ function importLibrary(file) {
 
     library = result.library;
     renderLibrary();
+    renderVersions();
     const details = [
       result.skipped ? `${result.skipped} skipped` : "",
       result.duplicates ? `${result.duplicates} duplicates ignored` : "",
@@ -892,7 +1242,7 @@ function clearHistory() {
 }
 
 function deleteAllData() {
-  if (!confirm("Delete your library, draft, recent-copy history, and theme from this browser? This cannot be undone.")) return;
+  if (!confirm("Delete your library, draft, recent-copy history, theme, and Pro state from this browser? This cannot be undone.")) return;
   // Cancel pending timers first so a debounced draft save cannot recreate
   // data after deletion, and suppress draft persistence until new input.
   clearTimeout(persistTimer);
@@ -906,6 +1256,8 @@ function deleteAllData() {
     "promptforge.library.corrupt-backup",
     "promptforge.history.corrupt-backup",
     "promptforge.draft.corrupt-backup",
+    "promptforge.entitlement",
+    "promptforge.entitlement.corrupt-backup",
   ];
   const results = keys.map((key) => storage.remove(key));
   library = [];
@@ -918,10 +1270,72 @@ function deleteAllData() {
   favoritesToggle.setAttribute("aria-pressed", "false");
   favoritesToggle.classList.remove("filter-on");
   loadIntoEditor({ title: "", template: "", tags: [], icon: "" }, { values: {} });
+  entitlement = { ...Core.FREE_ENTITLEMENT, features: [] };
+  licenseKeyInput.value = "";
+  licenseKeyResult.textContent = "";
+  renderProSection();
   applyTheme("dark", false);
   renderLibrary();
   renderHistory();
   toast(results.every(Boolean) ? "All local PromptForge data deleted ✓" : "Some local data could not be deleted ⚠️");
+}
+
+
+/* ---------- Pro & Support: entitlements and license keys ----------
+ * No payment provider, sponsor page, crypto wallet, or license
+ * verification service is configured (Core.COMMERCE holds null
+ * placeholders), so this section can never take payment or unlock
+ * anything. Checking a key validates its format locally only; the
+ * key is never stored or sent. A future verified entitlement record
+ * from the license service is the only thing that can activate Pro,
+ * and stored state is re-validated on every load. */
+function renderProSection() {
+  const labels = {
+    free: "Free plan",
+    active: "Pro active",
+    expired: "Pro expired — free plan",
+    invalid: "Free plan",
+  };
+  proStatusPill.textContent = labels[entitlement.status] || "Free plan";
+  proStatusPill.dataset.status = entitlement.status;
+  const details = {
+    free: "Free plan — no Pro entitlement on this device. Every current feature is free.",
+    active: `Pro is active on this device (verified ${new Date(entitlement.verifiedAt).toLocaleDateString("en-US")}).`,
+    expired: "The Pro entitlement on this device has expired, so the free plan applies. Your library and data are unaffected.",
+    invalid: "Stored Pro state on this device was not valid and was ignored. The free plan applies; every current feature is free.",
+  };
+  proEntitlementStatus.textContent = details[entitlement.status] || details.free;
+  licenseRemoveBtn.hidden = entitlement.status === "free";
+  // Feature flags are the single gating source: annotate each listed
+  // feature with its live flag so UI and core logic cannot drift.
+  const flags = Core.resolveFeatureFlags(entitlement);
+  document.querySelectorAll("[data-feature-id]").forEach((item) => {
+    item.dataset.enabled = String(flags[item.dataset.featureId] === true);
+  });
+}
+
+function checkLicenseKey() {
+  const plan = Core.planLicenseActivation(licenseKeyInput.value);
+  licenseKeyResult.textContent = plan.message || "";
+  licenseKeyResult.dataset.kind = plan.status === "verification-unavailable" ? "info" : "error";
+  licenseKeyInput.setAttribute("aria-invalid", String(plan.status !== "verification-unavailable"));
+  if (plan.status === "verification-unavailable") {
+    // Valid format, but unverifiable today: clear the key so it is
+    // never left sitting in the page, stored, or sent anywhere.
+    licenseKeyInput.value = "";
+    toast("Key format is valid — Pro activation is not available yet");
+  }
+}
+
+function removeProState() {
+  if (!storage.remove("promptforge.entitlement")) {
+    toast("Pro state could not be removed — local storage is unavailable ⚠️");
+    return;
+  }
+  entitlement = { ...Core.FREE_ENTITLEMENT, features: [] };
+  licenseKeyResult.textContent = "Pro state removed from this device. The free plan applies; your library and data are unaffected.";
+  licenseKeyResult.dataset.kind = "info";
+  renderProSection();
 }
 
 /* ---------- Theme ---------- */
@@ -949,16 +1363,27 @@ $("export-btn").addEventListener("click", exportLibrary);
 $("clear-history-btn").addEventListener("click", clearHistory);
 $("delete-data-btn").addEventListener("click", deleteAllData);
 $("clear-filter-btn").addEventListener("click", () => setTagFilter(""));
+$("license-activate-btn").addEventListener("click", checkLicenseKey);
+licenseKeyInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); checkLicenseKey(); }
+});
+licenseKeyInput.addEventListener("input", () => {
+  licenseKeyInput.removeAttribute("aria-invalid");
+  licenseKeyResult.textContent = "";
+  delete licenseKeyResult.dataset.kind;
+});
+licenseRemoveBtn.addEventListener("click", removeProState);
+$("diff-close").addEventListener("click", closeDiff);
 
 sortSelect.addEventListener("change", () => {
   sortMode = sortSelect.value;
-  renderLibrary();
+  renderLibrary({ animate: true });
 });
 favoritesToggle.addEventListener("click", () => {
   favoritesOnly = !favoritesOnly;
   favoritesToggle.setAttribute("aria-pressed", String(favoritesOnly));
   favoritesToggle.classList.toggle("filter-on", favoritesOnly);
-  renderLibrary();
+  renderLibrary({ animate: true });
 });
 
 $("txt-btn").addEventListener("click", () => {
@@ -980,18 +1405,20 @@ $("import-file").addEventListener("change", (event) => {
   event.target.value = "";
 });
 
-let searchFrame = 0;
 searchInput.addEventListener("input", () => {
   searchQuery = searchInput.value.trim();
-  if (searchFrame) return;
-  searchFrame = requestAnimationFrame(() => {
-    searchFrame = 0;
-    renderLibrary();
-  });
+  // Debounce: searching a large library on every keystroke queued
+  // long tasks while typing. 120ms still feels instant, and any
+  // direct render (sort, filter, save) cancels the pending one.
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = 0;
+    requestAnimationFrame(() => renderLibrary());
+  }, 120);
 });
 
 themeToggle.addEventListener("click", toggleTheme);
-menuToggle.addEventListener("click", () => setMenuOpen(appMenu.hidden));
+menuToggle.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
 $("menu-close").addEventListener("click", () => setMenuOpen(false, true));
 $("menu-back").addEventListener("click", () => {
   setMenuOpen(false);
@@ -1006,7 +1433,7 @@ $("menu-guide").addEventListener("click", () => {
   const guideButton = document.querySelector(".arj-guide-button");
   if (guideButton) guideButton.click();
 });
-appMenu.querySelectorAll("[data-nav-target]").forEach((link) => {
+document.querySelectorAll("[data-nav-target]").forEach((link) => {
   link.addEventListener("click", (event) => {
     event.preventDefault();
     setMenuOpen(false);
@@ -1018,7 +1445,7 @@ appMenu.querySelectorAll("[data-nav-target]").forEach((link) => {
   });
 });
 appMenu.addEventListener("focusout", (event) => {
-  if (!appMenu.hidden && !appMenu.contains(event.relatedTarget) && event.relatedTarget !== menuToggle) {
+  if (isMenuOpen() && !appMenu.contains(event.relatedTarget) && event.relatedTarget !== menuToggle) {
     setMenuOpen(false);
   }
 });
@@ -1034,7 +1461,7 @@ document.querySelector(".brand").addEventListener("click", (event) => {
 });
 
 document.addEventListener("click", (event) => {
-  if (!appMenu.hidden && !appMenu.contains(event.target) && !menuToggle.contains(event.target)) {
+  if (isMenuOpen() && !appMenu.contains(event.target) && !menuToggle.contains(event.target)) {
     setMenuOpen(false);
   }
 });
@@ -1058,7 +1485,12 @@ document.addEventListener("keydown", (event) => {
     searchInput.select();
     return;
   }
-  if (event.key === "Escape" && !appMenu.hidden) {
+  if (event.key === "Escape" && !diffView.hidden && !diffView.classList.contains("closing")) {
+    event.preventDefault();
+    closeDiff();
+    return;
+  }
+  if (event.key === "Escape" && isMenuOpen()) {
     event.preventDefault();
     setMenuOpen(false, true);
   }
@@ -1140,9 +1572,11 @@ function init() {
     );
   }
 
+  entitlement = Core.validateEntitlementState(storage.load("promptforge.entitlement", null));
+  renderProSection();
   applyTheme(storage.loadText("promptforge.theme", "dark"), false);
   renderLibrary();
-  renderHistory();
+  renderHistory({ animateCount: 6 });
   schedulePreview();
 
   if ("serviceWorker" in navigator && window.isSecureContext) {
