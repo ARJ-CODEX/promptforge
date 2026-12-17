@@ -994,3 +994,9 @@ button { min-height: 44px; }
   display: inline-flex; align-items: center; justify-content: center;
   font-family: inherit; cursor: pointer;
 }
+
+/* A.R.J English locale template */
+input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
+  direction: ltr; text-align: left;
+  font-variant-numeric: lining-nums tabular-nums;
+}

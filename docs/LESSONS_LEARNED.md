@@ -111,3 +111,8 @@ This note records reusable lessons from the PromptForge audit and repair pass fo
 - Measure touch targets and font sizes in the rendered page (44px / 12px floors), including small buttons, footer links, and nested clickable chips — interactive elements inside buttons are inaccessible.
 - Accessing `localStorage` can itself throw. Probe it, fall back to session memory, and tell the user plainly.
 - A performance test that waits a fixed sleep or returns before the debounced render measures nothing; wait for the observable result, then assert the budget.
+
+## Back law (2026-12-17)
+
+- Root-exit prompt was missing: Android Back / desktop close exited silently. The shipped Android shell is the manual WebView shell in `native-build/build-android-shells.py`, not Capacitor, so Capacitor `backButton` listeners never fire in the APK; the shell now delegates Back to `window.__arjBack()` and the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
+- Lesson: verify which native shell actually ships before trusting framework back handlers; test root Back, dirty-form Back, and window close on a real device/desktop before release.

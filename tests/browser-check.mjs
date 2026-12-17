@@ -65,14 +65,14 @@ let nextId = 0;
 const pending = new Map();
 const consoleErrors = [];
 const failedRequests = [];
-const send = (method, params = {}) => new Promise((resolve) => {
+const send = (method, params = {}, timeoutMs = 15000) => new Promise((resolve) => {
   const id = ++nextId;
   // A hung CDP call must fail loudly, never let Node exit 0 with
   // unsettled top-level await and silently skip the remaining checks.
   const timer = setTimeout(() => {
     pending.delete(id);
     resolve({ result: {}, __timeout: method });
-  }, 15000);
+  }, timeoutMs);
   pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
   ws.send(JSON.stringify({ id, method, params }));
 });
@@ -114,10 +114,10 @@ async function waitFor(expression, label) {
 }
 async function shot(name) {
   mkdirSync(SHOTS, { recursive: true });
-  let reply = await send("Page.captureScreenshot", { format: "png" });
+  let reply = await send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true }, 8000);
   if (!reply.result?.data) {
     await sleep(500);
-    reply = await send("Page.captureScreenshot", { format: "png" });
+    reply = await send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true }, 8000);
   }
   check(`screenshot ${name}`, Boolean(reply.result?.data));
   if (!reply.result?.data) return "";
@@ -956,23 +956,27 @@ if (second) {
     return reply.result?.result?.value; };
   await send2("Page.enable"); await send2("Runtime.enable");
   await sleep(1000);
-  // Both tabs start from a clean empty draft.
-  await eval2(`localStorage.setItem("promptforge.draft", JSON.stringify({
-    editingId: null, title: "", template: "", tags: [], icon: "", values: {}, dirty: false }))`);
-  await eval2(`location.reload()`);
-  await evaluate(`location.reload()`);
-  await sleep(1800);
+  // Both tabs start from a clean empty draft via New Prompt (reloading
+  // would re-persist each tab's old draft on beforeunload).
+  await evaluate(`document.getElementById("new-prompt-btn").click()`);
+  await sleep(700);
+  await eval2(`document.getElementById("new-prompt-btn").click()`);
+  await sleep(700);
   // Tab 1 has unsaved work (tab 2 adopts it while clean); tab 2 then
   // saves a different draft, which must conflict in tab 1.
   await evaluate(`(() => { const el = document.getElementById("template-text");
     el.value = "tab one unsaved {{x}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
   await sleep(900);
+  await send("Target.activateTarget", { targetId });
   await eval2(`(() => { const el = document.getElementById("template-text");
     el.value = "tab two draft {{y}}"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-  await sleep(900);
+  await sleep(1800);
+  await send("Target.activateTarget", { targetId: page.id });
   check("real second tab draft conflict shows persistent banner in first tab",
     await evaluate(`document.querySelector('[data-banner-id="draft-conflict"]') !== null &&
-      document.getElementById("template-text").value === "tab one unsaved {{x}}"`));
+      document.getElementById("template-text").value === "tab one unsaved {{x}}"`),
+    await evaluate(`document.getElementById("template-text").value + " | stored=" +
+      String(localStorage.getItem("promptforge.draft"))`));
   await evaluate(`[...document.querySelectorAll('[data-banner-id="draft-conflict"] button')]
     .find((b) => b.textContent.includes("Keep this tab"))?.click()`);
   await sleep(600);
