@@ -187,7 +187,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v9/);
+  assert.match(sw, /promptforge-v10/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -657,17 +657,18 @@ test("static contracts: motion system is limited, unified, and blur-free", async
   assert.match(cssCode, /\.lib-item\.enter, \.history-item\.enter, \.version-item\.enter/);
   assert.match(app, /const ENTER_LIMIT = 12;/);
   assert.match(app, /animateRows/);
-  // Exactly one reduced-motion block in style.css, mirrored in guide.js,
-  // and JS reads the same query through one helper.
+  // Exactly one spaced reduced-motion block in style.css plus the guide
+  // block (guide CSS lives in style.css for strict CSP), and JS reads the
+  // same query through one helper.
   assert.equal((css.match(/@media \(prefers-reduced-motion: reduce\)/g) || []).length, 1);
-  assert.equal((guideJs.match(/prefers-reduced-motion:reduce/g) || []).length, 1);
+  assert.equal((css.match(/prefers-reduced-motion:reduce/g) || []).length, 1);
   assert.match(app, /const reducedMotionQuery = window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
   assert.equal((app.match(/matchMedia\(/g) || []).length, 1);
   // Exit motion exists for menu, diff panel, toast, and guide dialog.
   assert.match(cssCode, /\.app-menu\.closing/);
   assert.match(cssCode, /\.diff-view\.closing/);
   assert.match(cssCode, /\.toast\.closing/);
-  assert.match(guideJs, /arj-guide-backdrop\.closing/);
+  assert.match(css, /arj-guide-backdrop\.closing/); // guide CSS lives in style.css (strict CSP)
   assert.match(app, /exitThenHide\(appMenu/);
   assert.match(app, /exitThenHide\(diffView/);
   assert.match(app, /exitThenHide\(toastEl/);
@@ -714,7 +715,7 @@ test("static contracts: tolerant precache, overflow hardening, multi-tab, corrup
   assert.match(css, /minmax\(min\(150px, 100%\), 1fr\)/);
   assert.match(css, /@media \(max-width: 61\.25em\)/);
   assert.match(css, /z-index: 10001;/); // toast above guide backdrop
-  assert.match(guideJs, /\.arj-guide-head\{display:flex;flex-wrap:wrap/);
+  assert.match(css, /\.arj-guide-head\{display:flex;flex-wrap:wrap/); // guide CSS lives in style.css (strict CSP)
   // Multi-tab sync and explicit corrupt-data notice.
   assert.match(app, /addEventListener\("storage"/);
   assert.match(app, /externalDraftConflict/);
@@ -777,7 +778,7 @@ test("static contracts: second MiniMax pass (SW scope, banners, focus, sizes)", 
   // SW only deletes/matches its own caches.
   assert.match(sw, /key\.startsWith\("promptforge-"\)/);
   assert.doesNotMatch(sw, /caches\.match\(/);
-  assert.match(sw, /promptforge-v9/);
+  assert.match(sw, /promptforge-v10/);
   // Persistent conflict/delete/corrupt handling, not toast-only.
   for (const needle of [
     "sync-banners", "draft-status", "sr-announcer", "recovery-panel",

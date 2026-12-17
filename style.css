@@ -1000,3 +1000,22 @@ input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
   direction: ltr; text-align: left;
   font-variant-numeric: lining-nums tabular-nums;
 }
+
+/* In-app guide (moved from guide.js inline <style> for strict CSP). */
+.arj-guide-button{min-height:44px;padding:0 14px;white-space:normal;overflow-wrap:anywhere;max-width:100%;border:1px solid #d4af37;border-radius:10px;background:#08080b;color:#f2c94c;font:700 .875rem system-ui;cursor:pointer;transition:transform .18s ease,background .18s ease}
+    .arj-guide-button:hover{transform:translateY(-2px);background:#160006}
+    .arj-guide-button:focus-visible{outline:3px solid #d4af37;outline-offset:2px}
+    .arj-guide-floating{position:fixed;right:16px;bottom:16px;z-index:9998;box-shadow:0 10px 30px #0009}
+    .arj-guide-backdrop{position:fixed;inset:0;z-index:9999;background:#000c;display:grid;place-items:center;padding:10px;box-sizing:border-box;animation:arjGuideFadeIn .2s ease-out}
+    .arj-guide-backdrop.closing{animation:arjGuideFadeOut .18s ease-in both;pointer-events:none}
+    .arj-guide-backdrop.closing .arj-guide-panel{animation:arjGuideOut .18s ease-in both}
+    @keyframes arjGuideFadeIn{from{opacity:0}to{opacity:1}}
+    @keyframes arjGuideFadeOut{from{opacity:1}to{opacity:0}}
+    @keyframes arjGuideOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(10px) scale(.98)}}
+    .arj-guide-panel{width:min(760px,100%);max-width:calc(100vw - 20px);box-sizing:border-box;max-height:min(92dvh,900px);overflow:auto;overflow-wrap:anywhere;background:#0b0b10;color:#f5f0df;border:1px solid #d4af37;border-radius:20px;padding:20px;box-shadow:0 24px 70px #000;animation:arjGuideIn .3s ease-out}
+    @keyframes arjGuideIn{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
+    .arj-guide-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;position:sticky;top:-20px;background:#0b0b10;padding:14px 0}
+    .arj-guide-head button{min-height:44px;padding:6px 14px;flex:0 1 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;font:inherit;border-radius:999px;border:1px solid #d4af37;background:#160006;color:#f2c94c;font-weight:700;cursor:pointer}
+    .arj-guide-head button:focus-visible{outline:3px solid #d4af37;outline-offset:2px}
+    .arj-guide-body{white-space:pre-wrap;line-height:1.65;font:1rem system-ui;overflow-wrap:anywhere}
+    @media(prefers-reduced-motion:reduce){.arj-guide-button,.arj-guide-backdrop,.arj-guide-panel{transition:none!important;animation:none!important}.arj-guide-button:hover{transform:none!important}}
