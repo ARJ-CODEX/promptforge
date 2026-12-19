@@ -7,7 +7,7 @@
    single atomic add-all precache was all-or-nothing: one 404 meant no service
    worker at all and offline never worked). Bump CACHE_NAME whenever any
    shell file changes. */
-const CACHE_NAME = "promptforge-v10";
+const CACHE_NAME = "promptforge-v11";
 const REQUIRED_SHELL = [
   "./",
   "./index.html",
@@ -15,6 +15,7 @@ const REQUIRED_SHELL = [
   "./core.js",
   "./app.js",
   "./guide.js",
+  "./locale-en.js",
   "./manifest.json",
 ];
 const OPTIONAL_SHELL = [
@@ -83,7 +84,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === "navigate") {
+  const scopePath = new URL(self.registration.scope).pathname;
+  const isAppNavigation = url.pathname === scopePath ||
+    url.pathname === scopePath + "index.html";
+  if (request.mode === "navigate" && isAppNavigation) {
     // Cache-first navigation: an offline reload must never wait on (or
     // fail with) the network when the shell is already cached. A fresh
     // copy is fetched in the background for the next visit; the app
@@ -106,19 +110,29 @@ self.addEventListener("fetch", (event) => {
 
   // Stale-while-revalidate for shell assets: instant offline loads, fresh
   // copies picked up in the background for the next visit.
+  const shellPaths = new Set(
+    [...REQUIRED_SHELL, ...OPTIONAL_SHELL].map((entry) =>
+      new URL(entry, self.registration.scope).pathname
+    )
+  );
+  const isShell = shellPaths.has(url.pathname);
   event.respondWith(
     caches.open(CACHE_NAME)
       .then((cache) => cache.match(request, { ignoreSearch: true }))
       .then((cached) => {
       const network = fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic") {
+          if (isShell && response.ok && response.type === "basic" && !response.redirected) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            return caches.open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .then(() => response);
           }
           return response;
         })
         .catch(() => cached || offlineResponse());
+      // Keep the worker alive until revalidation/cache-put finishes.
+      event.waitUntil(network.catch(() => null));
       return cached || network;
     })
   );

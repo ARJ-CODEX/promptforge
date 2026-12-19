@@ -28,8 +28,17 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan);
   else scan();
   var pending = false;
-  new MutationObserver(function () {
-    if (pending) return; pending = true;
+  function hasInput(node) {
+    return node && node.nodeType === 1 &&
+      (node.tagName === "INPUT" || (node.querySelector && node.querySelector("input")));
+  }
+  new MutationObserver(function (records) {
+    // Only rescan when an input actually enters the DOM; unrelated
+    // mutations (toasts, lists, preview) must not trigger a full scan.
+    var relevant = records.some(function (r) {
+      return Array.prototype.some.call(r.addedNodes, hasInput);
+    });
+    if (!relevant || pending) return; pending = true;
     requestAnimationFrame(function () { pending = false; scan(); });
   }).observe(document.documentElement, { childList: true, subtree: true });
 })();

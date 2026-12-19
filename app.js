@@ -156,7 +156,7 @@ function announce(msg) {
 const syncBanners = new Map();
 function renderSyncBanners() {
   if (!syncBannersEl) return;
-  syncBannersEl.innerHTML = "";
+  syncBannersEl.replaceChildren();
   for (const [id, banner] of syncBanners) {
     const box = document.createElement("div");
     box.className = "sync-banner";
@@ -310,8 +310,8 @@ function keepWorkAfterDeleteElsewhere() {
   dataEpoch = storedEpoch();
   deletedElsewhere = false;
   clearSyncBanner("deleted-elsewhere");
-  const okLibrary = storage.save("promptforge.library", library);
-  const okHistory = storage.save("promptforge.history", history);
+  const okLibrary = saveJSON("promptforge.library", library);
+  const okHistory = saveJSON("promptforge.history", history);
   suppressDraftPersist = false;
   const okDraft = persistDraft();
   updateDraftStatus();
@@ -407,7 +407,11 @@ function snapshotEditor() {
 
 function pushEditorHistory() {
   try {
-    window.history.pushState({ promptForgeEditor: snapshotEditor() }, "", "#editor-panel");
+    // The snapshot belongs on the CURRENT entry (Back returns to it);
+    // a fresh entry is pushed for the prompt about to load. Pushing
+    // the snapshot itself inverted Back/Forward.
+    window.history.replaceState({ promptForgeEditor: snapshotEditor() }, "", "#editor-panel");
+    window.history.pushState({ promptForgePanel: "editor-panel" }, "", "#editor-panel");
     internalHistoryDepth += 1;
   } catch {
     // History integration is progressive enhancement (for example, file://).
@@ -530,9 +534,10 @@ function loadIntoEditor(prompt, options) {
   tagsInput.value = Core.formatTags(draft.tags);
   templateText.value = draft.template;
   dirty = Boolean(opts.dirty);
-  externalDraftConflict = false;
-  pendingOtherDraft = null;
-  clearSyncBanner("draft-conflict");
+  // A pending cross-tab draft conflict is NOT resolved by loading a
+  // prompt here: the banner stays and autosave stays paused until the
+  // user chooses which draft wins. Clearing it would silently discard
+  // the other tab's draft.
   comparedVersionId = null;
   comparedVersion = null;
   clearTimeout(diffRefreshTimer);
@@ -636,7 +641,7 @@ function renderVars(force) {
       const signature = variable.choices.join("\u0000");
       if (input.dataset.signature !== signature) {
         input.dataset.signature = signature;
-        input.innerHTML = "";
+        input.replaceChildren();
         for (const choice of variable.choices) {
           const option = document.createElement("option");
           option.value = choice;
@@ -751,10 +756,24 @@ function currentVariableValues() {
   return picked;
 }
 
+let copyInFlight = false;
 async function copyPrompt() {
+  if (copyInFlight) return;
+  copyInFlight = true;
+  try { await copyPromptInner(); } finally { copyInFlight = false; }
+}
+async function copyPromptInner() {
+  // Snapshot history fields BEFORE any await: edits during a slow
+  // clipboard prompt must not mismatch the copied text.
+  const snapshot = {
+    title: draft.title || "Untitled", template: draft.template,
+    tags: [...draft.tags], icon: draft.icon || "⭐", editingId,
+    values: currentVariableValues(),
+  };
   // Copy the exact filled text: leading/trailing whitespace and indentation
   // can be intentional in code and structured prompts.
-  const text = Core.fillTemplate(draft.template, values);
+  const filled = Core.fillTemplateDetailed(draft.template, values);
+  const text = filled.text;
   if (!text.trim()) {
     toast("Nothing to copy — write a template first ✏️");
     return;
@@ -776,27 +795,19 @@ async function copyPrompt() {
 
   const fresh = freshHistory();
   if (fresh) history = fresh;
-  history.unshift({
-    title: draft.title || "Untitled",
-    template: draft.template,
-    tags: [...draft.tags],
-    icon: draft.icon || "⭐",
-    editingId,
-    values: currentVariableValues(),
-    at: Date.now(),
-  });
+  history.unshift({ ...snapshot, at: Date.now() });
   history = Core.validateHistory(history).slice(0, MAX_HISTORY);
   if (!saveJSON("promptforge.history", history)) {
     toast("Copied, but recent-copy history could not be saved ⚠️");
   } else {
-    toast("Copied to clipboard ✓");
+    toast(filled.truncated ? `Copied, truncated at ${Core.LIMITS.filledChars.toLocaleString("en-US")} characters ⚠️` : "Copied to clipboard ✓");
   }
   renderHistory({ animateCount: 1 });
 }
 
 function renderHistory(options) {
   const animateCount = options && Number.isFinite(options.animateCount) ? options.animateCount : 0;
-  historyList.innerHTML = "";
+  historyList.replaceChildren();
   historyEmpty.hidden = history.length > 0;
   const fragment = document.createDocumentFragment();
 
@@ -877,7 +888,7 @@ function renderVersions() {
   if (!viewChanged) return;
   lastVersionsSignature = signature;
   versionCount.textContent = versions.length ? String(versions.length) : "";
-  versionList.innerHTML = "";
+  versionList.replaceChildren();
   if (!prompt) {
     if (comparedVersionId) closeDiff(false);
     versionNote.textContent = "Save this prompt first. Later edits keep each previous saved version here (up to 20) for compare and restore.";
@@ -978,7 +989,7 @@ function showVersionDiff(version, options) {
     `${stats.added} line${stats.added === 1 ? "" : "s"} added, ${stats.removed} removed, ${stats.unchanged} unchanged. ` +
     "Lines marked − are only in the saved version; lines marked + are only in the current editor." +
     (metaChanges.length ? ` Also changed: ${metaChanges.join("; ")}.` : "");
-  diffLinesEl.innerHTML = "";
+  diffLinesEl.replaceChildren();
   const fragment = document.createDocumentFragment();
   const MAX_DIFF_ROWS = 1000;
   for (const line of lines.slice(0, MAX_DIFF_ROWS)) {
@@ -1071,7 +1082,7 @@ function saveToLibrary() {
   const now = Date.now();
   const entry = {
     id: existing ? existing.id : uid(),
-    icon: draft.icon || (existing ? existing.icon : "⭐"),
+    icon: draft.icon || "⭐",
     title: Core.sliceChars(draft.title.trim(), Core.LIMITS.titleChars) || "Untitled prompt",
     tags: draft.tags,
     favorite: existing ? existing.favorite : false,
@@ -1205,6 +1216,13 @@ function deletePrompt(id) {
   const index = library.findIndex((item) => item.id === id);
   const prompt = library[index];
   if (!prompt || !confirm(`Delete “${prompt.title}” from your library?`)) return;
+  // Re-read after the dialog: another tab may have changed the library
+  // while confirm() was open; saving the pre-dialog snapshot would
+  // silently remove its newer work.
+  const freshAfter = freshLibrary();
+  if (!freshAfter) return;
+  library = freshAfter;
+  if (!library.some((item) => item.id === id)) { renderLibrary(); return; }
   const nextLibrary = library.filter((item) => item.id !== id);
   if (!saveJSON("promptforge.library", nextLibrary)) {
     toast("Delete could not be saved ⚠️");
@@ -1421,7 +1439,9 @@ function renderLibrary(options) {
   const rowSignature = (prompt) =>
     `${prompt.id}:${prompt.title}:${prompt.icon || ""}:${prompt.favorite ? 1 : 0}:` +
     `${Core.sanitizeTags(prompt.tags).join(",")}:` +
-    `${Array.isArray(prompt.versions) ? prompt.versions.length : 0}`;
+    `${Array.isArray(prompt.versions) ? prompt.versions.length : 0}:` +
+    `${prompt.updatedAt || 0}:${(prompt.template || "").length}:` +
+    `${(prompt.template || "").slice(0, 64)}`;
   const signature = [
     shownBuiltins.map(rowSignature).join("|"),
     mine.map(rowSignature).join("|"),
@@ -1450,8 +1470,8 @@ function renderLibrary(options) {
   let enterIndex = 0;
   const nextEnter = () => (animateRows && enterIndex < ENTER_LIMIT ? enterIndex++ : -1);
 
-  builtinList.innerHTML = "";
-  myList.innerHTML = "";
+  builtinList.replaceChildren();
+  myList.replaceChildren();
   const builtinFragment = document.createDocumentFragment();
   for (const prompt of shownBuiltins) builtinFragment.appendChild(makeListItem(prompt, false, nextEnter()));
   builtinList.appendChild(builtinFragment);
@@ -1495,6 +1515,9 @@ function downloadBlob(blob, filename) {
 }
 
 function exportLibrary() {
+  const fresh = freshLibrary();
+  if (!fresh) { toast("Export paused — resolve the banner above first ⚠️"); return; }
+  library = fresh;
   if (!library.length) {
     toast("Your library is empty — save a prompt first 📚");
     return;
@@ -1575,7 +1598,7 @@ function refreshRecoveryPanel() {
     .filter((key) => key.includes(".corrupt-backup"))
     .sort();
   recoveryPanel.hidden = keys.length === 0;
-  recoveryList.innerHTML = "";
+  recoveryList.replaceChildren();
   for (const key of keys) {
     const item = document.createElement("li");
     item.className = "recovery-item";
@@ -1799,7 +1822,8 @@ favoritesToggle.addEventListener("click", () => {
 });
 
 $("txt-btn").addEventListener("click", () => {
-  const text = Core.fillTemplate(draft.template, values);
+  const filled = Core.fillTemplateDetailed(draft.template, values);
+  const text = filled.text;
   if (!text.trim()) {
     toast("Nothing to export ✏️");
     return;
@@ -1808,7 +1832,7 @@ $("txt-btn").addEventListener("click", () => {
   if (missing.length && !confirm(`These variables are still empty: ${missing.map((name) => `{{${name}}}`).join(", ")}.\n\nExport with placeholders anyway?`)) return;
   const safeTitle = (draft.title || "prompt").replace(/[^\w\-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "prompt";
   downloadBlob(new Blob([text], { type: "text/plain;charset=utf-8" }), `${safeTitle}.txt`);
-  toast("Prompt exported as .txt ⬇");
+  toast(filled.truncated ? `Exported, truncated at ${Core.LIMITS.filledChars.toLocaleString("en-US")} characters ⚠️` : "Prompt exported as .txt ⬇");
 });
 
 $("import-btn").addEventListener("click", () => $("import-file").click());
@@ -1886,7 +1910,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   // App shortcuts never fire behind the modal guide dialog.
   if (document.querySelector(".arj-guide-backdrop")) return;
-  const mod = event.ctrlKey || event.metaKey;
+  const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
   if (mod && event.key === "Enter") {
     event.preventDefault();
     copyPrompt();
@@ -1916,6 +1940,12 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("popstate", (event) => {
+  if (document.querySelector(".arj-guide-backdrop:not(.closing)")) {
+    // Browser Back while the guide is open closes the guide instead of
+    // changing panels/editor state behind the modal.
+    if (typeof window.__arjCloseGuide === "function") window.__arjCloseGuide();
+    return;
+  }
   internalHistoryDepth = Math.max(0, internalHistoryDepth - 1);
   const state = event.state;
   if (state && state.promptForgeEditor) {
@@ -2023,7 +2053,9 @@ window.addEventListener("storage", (event) => {
     }
     renderLibrary();
     renderVersions();
-    persistDraft();
+    // Do not persistDraft here: the other tab may have written a newer
+    // draft right after the library, and this stale draft would clobber
+    // it before its storage event arrives.
   } else if (event.key === "promptforge.history") {
     if (event.newValue !== null && !Array.isArray(parsed)) {
       handleCorruptExternal(event.key, event.newValue);
@@ -2213,9 +2245,20 @@ init();
 
   function warning() { try { return (persistFailed && hasUnsavedWork() ? "Your draft could not be autosaved, so exiting may lose unsaved changes." : null) || null; } catch (e) { return null; } }
   function flush() { try { persistDraft(); } catch (e) { /* best effort before exit */ } }
+  function onDocKey(e) {
+    if (!open) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDialog(false); }
+    if (e.key === "Tab") {
+      e.preventDefault(); e.stopPropagation();
+      var btns = backdropEl ? backdropEl.querySelectorAll("button") : [];
+      if (btns.length) (document.activeElement === btns[0] ? btns[btns.length-1] : btns[0]).focus();
+    }
+  }
   function closeDialog(result) {
     if (!open) return;
     open = false;
+    document.removeEventListener("keydown", onDocKey, true);
+    document.body.style.overflow = "";
     if (backdropEl) { backdropEl.remove(); backdropEl = null; }
     if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
     var s = settle; settle = null;
@@ -2233,6 +2276,8 @@ init();
   function showDialog(title, body, stayLabel, exitLabel, onExit) {
     if (open) return Promise.resolve(false);
     open = true;
+    document.addEventListener("keydown", onDocKey, true);
+    document.body.style.overflow = "hidden";
     lastFocus = document.activeElement;
     return new Promise(function (resolve) {
       settle = resolve;
@@ -2243,7 +2288,7 @@ init();
       backdropEl.setAttribute("aria-label", title);
       backdropEl.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;" +
         "align-items:center;justify-content:center;padding:20px;box-sizing:border-box;" +
-        "background:rgba(0,0,0,.66);backdrop-filter:blur(3px)";
+        "background:rgba(0,0,0,.66)";
       var panel = document.createElement("div");
       panel.style.cssText = "max-width:420px;width:100%;box-sizing:border-box;border-radius:18px;" +
         "padding:24px;color:#fff;font:inherit;border:1px solid " + gold + ";" +
@@ -2301,7 +2346,7 @@ init();
   window.__arjRequestExit = function () { return showExit(); };
   window.__arjBack = function () {
     if (open) { closeDialog(false); return true; }
-    if (document.querySelector(".arj-guide-backdrop")) { try { history.back(); } catch (e) {} return true; }
+    if (document.querySelector(".arj-guide-backdrop:not(.closing)")) { if (typeof window.__arjCloseGuide === "function") window.__arjCloseGuide(); return true; }
     if (isMenuOpen()) { setMenuOpen(false, true); return true; }
     if (!diffView.hidden && !diffView.classList.contains("closing")) { closeDiff(); return true; }
     if (internalHistoryDepth > 0) { goBack(); return true; }

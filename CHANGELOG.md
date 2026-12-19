@@ -4,6 +4,11 @@ Official downloads: https://github.com/ARJ-CODEX/promptforge/releases
 
 All notable changes to PromptForge are documented here.
 
+## [1.0.2] - 2026-12-19
+
+- Fixed offline shell missing locale-en.js (cache promptforge-v11), Android Back now closes the guide, removed backdrop blur from the exit dialog, and hardened multi-tab restore saving.
+- Reliability and data-safety fixes from the final review rounds: capped filled-prompt expansion with truncation warnings, import history timestamps clamped, oversized drafts survive refresh, corrected Back history model, truly modal exit dialog, variable limits, lossless import round-trip, and service-worker navigation hardening.
+
 ## [1.0.1] - 2026-12-17
 
 - Back law: Back on the main screen and closing the desktop window now ask Stay or Exit first, with a clear warning when unsaved work or a running operation would be lost. Internal Back stays immediate unless a form has unsaved changes.

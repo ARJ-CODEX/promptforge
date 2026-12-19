@@ -2,7 +2,7 @@
 <html lang="en" dir="ltr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="PromptForge — an offline prompt-engineering workbench. Build prompts with variables, keep a library, preview live, copy in one click. No account, no API key." />
   <meta name="theme-color" content="#0a0a0c" />
   <meta name="color-scheme" content="dark light" />
@@ -105,7 +105,7 @@
           </div>
         </div>
         <label class="field-label" for="template-text">Template <span class="hint">use <code>{{name}}</code>, <code>{{name:default}}</code>, or <code>{{name:a|b}}</code></span></label>
-        <textarea id="template-text" class="template-textarea" rows="9" spellcheck="false" placeholder="Write your prompt template here…"></textarea>
+        <textarea id="template-text" class="template-textarea" rows="9" maxlength="100000" spellcheck="false" placeholder="Write your prompt template here…"></textarea>
         <div id="vars-form" class="vars-form" aria-label="Variables"></div>
         <p class="draft-status" id="draft-status"></p>
         <div class="editor-actions">
@@ -127,7 +127,7 @@
               <button class="btn btn-ghost btn-tiny" id="diff-close" type="button">✕ Close compare</button>
             </div>
             <p class="diff-summary" id="diff-summary"></p>
-            <div class="diff-lines" id="diff-lines" aria-label="Line-by-line differences"></div>
+            <div class="diff-lines" id="diff-lines" tabindex="0" aria-label="Line-by-line differences"></div>
           </div>
         </section>
       </section>
@@ -138,7 +138,7 @@
           <button class="btn btn-ghost btn-tiny back-btn" type="button" data-back-to="editor-panel">← Back to editor</button>
         </div>
         <h3 class="panel-title">Live preview</h3>
-        <div class="preview-box" id="preview-box"></div>
+        <div class="preview-box" id="preview-box" tabindex="0" aria-label="Filled prompt preview"></div>
         <div class="stats" id="stats" aria-label="Prompt statistics">
           <span class="stat"><b id="stat-chars">0</b> chars</span>
           <span class="stat"><b id="stat-words">0</b> words</span>
@@ -250,7 +250,8 @@
 
   <script src="core.js"></script>
   <script src="app.js"></script>
-  <script src="guide.js" defer></script>
-<script src="locale-en.js"></script>
+  <script src="guide.js"></script>
+  <script src="locale-en.js"></script>
+  <noscript><p>PromptForge needs JavaScript enabled to run.</p></noscript>
 </body>
 </html>

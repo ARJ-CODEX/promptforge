@@ -1019,3 +1019,7 @@ input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
     .arj-guide-head button:focus-visible{outline:3px solid #d4af37;outline-offset:2px}
     .arj-guide-body{white-space:pre-wrap;line-height:1.65;font:1rem system-ui;overflow-wrap:anywhere}
     @media(prefers-reduced-motion:reduce){.arj-guide-button,.arj-guide-backdrop,.arj-guide-panel{transition:none!important;animation:none!important}.arj-guide-button:hover{transform:none!important}}
+
+/* Scroll containment for modal/scroll regions (2026-12-19 audit). */
+.arj-guide-backdrop, .preview-box, .diff-lines { overscroll-behavior: contain; }
+[data-theme="light"] .btn-danger { color: #b00020; }

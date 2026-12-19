@@ -21,6 +21,9 @@
     variableValues: 200,
     renderEntries: 100,
     previewChars: 12000,
+    filledChars: 500000,
+    variablesPerTemplate: 200,
+    variableNameChars: 128,
   });
 
   // {{name}}, {{name:default value}}, or {{name:choice one|choice two}}.
@@ -45,7 +48,10 @@
 
   function cleanTimestamp(value) {
     const n = Number(value);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    // Clamp far-future imported stamps: they would pin sorting forever
+    // and evict the just-replaced version from the capped history.
+    return Math.min(Math.floor(n), Date.now() + 5 * 60 * 1000);
   }
 
   function sanitizeTags(value) {
@@ -150,7 +156,11 @@
     if (!previousPrompt || contentFingerprint(previousPrompt) === contentFingerprint(nextPrompt)) {
       return validateVersions(prior, uid, nextPrompt);
     }
-    const snapshot = snapshotVersion(previousPrompt, uid, now);
+    // Snapshot must be the newest version even if imported versions
+    // carry clamped future stamps, or the cap would evict it.
+    const stamp = Math.max(cleanTimestamp(now) || Date.now(),
+      ...prior.map((v) => v.savedAt || 0));
+    const snapshot = snapshotVersion(previousPrompt, uid, stamp);
     if (!snapshot) return validateVersions(prior, uid, nextPrompt);
     return validateVersions([snapshot, ...prior], uid, nextPrompt);
   }
@@ -277,7 +287,14 @@
   }
 
   function promptFingerprint(prompt) {
-    return `${prompt.title.trim().toLowerCase()}\u0000${prompt.template}`;
+    return [
+      prompt.title.trim().toLowerCase(), prompt.template,
+      sanitizeTags(prompt.tags).join("\u0001"),
+      cleanString(prompt.icon, LIMITS.iconChars).trim(),
+      prompt.favorite ? "1" : "0",
+      (Array.isArray(prompt.versions) ? prompt.versions : [])
+        .map((v) => contentFingerprint(v || {})).join("\u0002"),
+    ].join("\u0000");
   }
 
   function validateLibrary(value, uid) {
@@ -287,7 +304,12 @@
     for (const raw of value.slice(0, LIMITS.libraryEntries)) {
       const prompt = sanitizePrompt(raw, { uid });
       if (!prompt) continue;
-      if (seenIds.has(prompt.id)) prompt.id = uid();
+      if (seenIds.has(prompt.id)) {
+        let next = typeof uid === "function" ? uid() : null;
+        let guard = 0;
+        while (!next || seenIds.has(next)) { next = `${prompt.id}-${++guard}`; }
+        prompt.id = next;
+      }
       seenIds.add(prompt.id);
       result.push(prompt);
     }
@@ -349,7 +371,7 @@
 
     return {
       ok: true,
-      library: [...imported.reverse(), ...existing],
+      library: [...imported, ...existing],
       added: imported.length,
       skipped,
       duplicates,
@@ -361,10 +383,13 @@
     // "constructor" must store its value instead of hitting Object.prototype.
     const result = Object.create(null);
     if (!isPlainObject(value)) return result;
-    for (const [key, raw] of Object.entries(value).slice(0, LIMITS.variableValues)) {
-      if (typeof raw === "string") {
-        result[sliceChars(key, 128)] = raw.slice(0, LIMITS.templateChars);
-      }
+    let kept = 0;
+    for (const [key, raw] of Object.entries(value)) {
+      if (typeof raw !== "string") continue;
+      if (key.length > LIMITS.variableNameChars) continue;
+      result[key] = sliceChars(raw, LIMITS.templateChars);
+      kept += 1;
+      if (kept >= LIMITS.variableValues) break;
     }
     return result;
   }
@@ -394,12 +419,11 @@
   function validateDraft(value, library) {
     if (!isPlainObject(value)) return null;
     if (typeof value.title !== "string" || typeof value.template !== "string") return null;
-    if (value.template.length > LIMITS.templateChars) return null;
     const ids = new Set((Array.isArray(library) ? library : []).map((p) => p && p.id));
     return {
       editingId: typeof value.editingId === "string" && ids.has(value.editingId) ? value.editingId : null,
       title: sliceChars(value.title, LIMITS.titleChars),
-      template: value.template,
+      template: sliceChars(value.template, LIMITS.templateChars),
       tags: sanitizeTags(value.tags),
       icon: cleanString(value.icon, LIMITS.iconChars).trim(),
       values: sanitizeValues(value.values),
@@ -418,7 +442,8 @@
     let match;
     while ((match = VAR_RE.exec(template)) !== null) {
       const name = match[1].trim();
-      if (!name || seen.has(name)) continue;
+      if (!name || name.length > LIMITS.variableNameChars || seen.has(name)) continue;
+      if (found.length >= LIMITS.variablesPerTemplate) break;
       seen.add(name);
       const spec = typeof match[2] === "string" ? match[2].trim() : "";
       let choices = [];
@@ -459,17 +484,44 @@
       .map((variable) => variable.name);
   }
 
-  function fillTemplate(template, values) {
-    if (typeof template !== "string") return "";
+  // Filled output is bounded: a 100k template repeating {{x}} with a
+  // large value could otherwise expand to hundreds of millions of
+  // characters and freeze/OOM the tab on preview, copy, or export.
+  function fillTemplateDetailed(template, values) {
+    if (typeof template !== "string") return { text: "", truncated: false };
     const vals = values && typeof values === "object" ? values : {};
     const specs = new Map(parseVariables(template).map((variable) => [variable.name, variable]));
+    const parts = [];
+    let length = 0;
+    let truncated = false;
+    const push = (part) => {
+      if (!part || truncated) return;
+      if (length + part.length > LIMITS.filledChars) {
+        parts.push(sliceChars(part, LIMITS.filledChars - length));
+        length = LIMITS.filledChars;
+        truncated = true;
+        return;
+      }
+      parts.push(part);
+      length += part.length;
+    };
     VAR_RE.lastIndex = 0;
-    return template.replace(VAR_RE, (whole, rawName) => {
-      const variable = specs.get(rawName.trim());
-      if (!variable) return whole;
-      const value = variableValue(variable, vals);
-      return value.trim() ? value : whole;
-    });
+    let cursor = 0;
+    let match;
+    while ((match = VAR_RE.exec(template)) !== null) {
+      push(template.slice(cursor, match.index));
+      const variable = specs.get(match[1].trim());
+      const value = variable ? variableValue(variable, vals) : "";
+      push(value.trim() ? value : match[0]);
+      cursor = match.index + match[0].length;
+      if (truncated) break;
+    }
+    if (!truncated) push(template.slice(cursor));
+    return { text: parts.join(""), truncated };
+  }
+
+  function fillTemplate(template, values) {
+    return fillTemplateDetailed(template, values).text;
   }
 
   // Single-pass preview model for very large templates. The full filled
@@ -486,6 +538,19 @@
     const specs = new Map(parseVariables(text).map((variable) => [variable.name, variable]));
     const segments = [];
     const filledParts = [];
+    let filledLength = 0;
+    let filledTruncated = false;
+    const pushFilled = (part) => {
+      if (!part || filledTruncated) return;
+      if (filledLength + part.length > LIMITS.filledChars) {
+        filledParts.push(sliceChars(part, LIMITS.filledChars - filledLength));
+        filledLength = LIMITS.filledChars;
+        filledTruncated = true;
+        return;
+      }
+      filledParts.push(part);
+      filledLength += part.length;
+    };
     let shown = 0;
     let truncated = false;
     const pushSegment = (segmentText, kind) => {
@@ -507,19 +572,19 @@
     let match;
     while ((match = VAR_RE.exec(text)) !== null) {
       const before = text.slice(cursor, match.index);
-      filledParts.push(before);
+      pushFilled(before);
       pushSegment(before, "text");
       const variable = specs.get(match[1].trim());
       const value = variable ? variableValue(variable, vals) : "";
       const display = value.trim() ? value : match[0];
-      filledParts.push(display);
+      pushFilled(display);
       pushSegment(display, value.trim() ? "filled" : "empty");
       cursor = match.index + match[0].length;
     }
     const tail = text.slice(cursor);
-    filledParts.push(tail);
+    pushFilled(tail);
     pushSegment(tail, "text");
-    return { segments, filled: filledParts.join(""), truncated, shownChars: shown };
+    return { segments, filled: filledParts.join(""), truncated, filledTruncated, shownChars: shown };
   }
 
   function escapeHtml(value) {
@@ -960,6 +1025,7 @@
     detectVariables,
     missingVariables,
     fillTemplate,
+    fillTemplateDetailed,
     previewModel,
     escapeHtml,
     searchPrompts,

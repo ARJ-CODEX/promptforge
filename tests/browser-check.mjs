@@ -316,7 +316,7 @@ await evaluate(`(async () => {
 })()`);
 await sleep(700);
 check("wrapped import accepted, duplicates/invalid skipped",
-  await evaluate(`document.getElementById("toast-text").textContent.includes("Imported 1 prompt")`),
+  await evaluate(`document.getElementById("toast-text").textContent.includes("Imported 2 prompts")`),
   await evaluate(`document.getElementById("toast-text").textContent`));
 check("imported markup renders as text (no XSS)",
   await evaluate(`window.__xss === undefined && !document.querySelector("#my-list img")`));
