@@ -527,9 +527,10 @@ check("Pro section states free today and Pro not available yet",
       text.includes("not available for purchase") &&
       text.includes("No payment is taken in this app");
   })()`));
-check("sponsor and crypto controls are disabled placeholders",
-  await evaluate(`document.getElementById("sponsor-btn").disabled &&
-    document.getElementById("crypto-btn").disabled &&
+check("support points to the coffee icon and official donate page",
+  await evaluate(`!document.getElementById("sponsor-btn") &&
+    !document.getElementById("crypto-btn") &&
+    document.getElementById("pro-panel").textContent.includes("coffee icon") &&
     document.getElementById("pro-panel").textContent.includes("Never send money or crypto")`));
 check("free features flagged on, planned Pro flagged off",
   await evaluate(`[...document.querySelectorAll("[data-feature-id]")].every((item) =>

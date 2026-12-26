@@ -5,17 +5,17 @@ PromptForge is an offline prompt-engineering workbench by A.R.J, published under
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.2 (2026-12-19)
+**Current version:** 1.0.3 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/promptforge/releases) (tag `v1.0.2`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/promptforge/releases) (tag `v1.0.3`)
 
-Version 1.0.2 is a native Android release by A.R.J. Download `PromptForge-1.0.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.3 is a native Android release by A.R.J. Download `PromptForge-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release and no payment is taken in the app. To support A.R.J voluntarily, use the coffee icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -91,7 +91,7 @@ The Preview panel shows the finished prompt as you type, with filled values and 
 
 - **Everything in PromptForge today is free.** The library, variables, live preview, version history, backup import/export, and offline use are free with no account and no upgrade limits. The **★ Pro & Support** section (in the ☰ menu, or below the workbench) states this plainly so there is no confusion.
 - **PromptForge Pro is not available for purchase yet.** Planned Pro ideas — curated prompt packs by A.R.J, batch tools, and priority support — are listed as plans, not finished features. There is no price and no checkout, and nothing in the app can charge you.
-- **Sponsor and crypto payment are coming soon — placeholders only.** No sponsor page and no crypto wallet address have been published yet, so both buttons are disabled. Never send money or crypto to any address or page claiming to be PromptForge or A.R.J unless it is linked from this app or the official repository.
+- **Support A.R.J voluntarily** through the coffee icon in the menu or footer — it opens the official donate page (arj-donate.pages.dev). Pro cannot be bought yet. Never send money or crypto to any other address or page claiming to be PromptForge or A.R.J.
 - **License keys:** if A.R.J gave you a key (`PF-XXXX-XXXX-XXXX-XXXX`), the activation box checks its format locally so typing mistakes are caught early. License verification is not configured yet, so activation cannot complete today: your key is not stored, not sent anywhere, and checking it never charges you. When Pro launches, activation will verify the key with the license service and store only the verified entitlement on this device.
 - The section always shows your current status (for example "Free plan"). Stored Pro state alone can never activate Pro: editing browser storage to claim Pro is treated as unverifiable and ignored, because license verification is not configured. If stored Pro state is ever invalid or expired, PromptForge safely falls back to the free plan; your library and data are never affected. **Remove Pro state from this device** and **Delete all local data** both clear it.
 
@@ -136,7 +136,7 @@ Contributor credit is recognition only. It does not transfer ownership, copyrigh
 
 ## License
 
-PromptForge is proprietary software. Copyright (c) A.R.J. All rights reserved. No use, copying, modification, distribution, sublicensing, or sale is permitted without prior written permission from A.R.J. See the `LICENSE` file in the repository at https://github.com/ARJ-CODEX/promptforge (A.R.J on GitHub: https://github.com/ARJ-CODEX).
+PromptForge is proprietary software. Copyright (c) A.R.J. All rights reserved. No use, copying, modification, distribution, sublicensing, or sale is permitted without prior written permission from A.R.J. See the `LICENSE` file in the repository at https://github.com/ARJ-CODEX/promptforge.
 
 A.R.J
 

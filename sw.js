@@ -7,7 +7,7 @@
    single atomic add-all precache was all-or-nothing: one 404 meant no service
    worker at all and offline never worked). Bump CACHE_NAME whenever any
    shell file changes. */
-const CACHE_NAME = "promptforge-v11";
+const CACHE_NAME = "promptforge-v14";
 const REQUIRED_SHELL = [
   "./",
   "./index.html",
@@ -26,6 +26,8 @@ const OPTIONAL_SHELL = [
   "./icon-maskable-512.png",
   "./apple-touch-icon.png",
   "./favicon.ico",
+  "./arj-home.webp",
+  "./arj-donate.webp",
 ];
 
 function precache(cache, url) {

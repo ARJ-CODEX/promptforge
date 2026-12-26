@@ -189,7 +189,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v11/);
+  assert.match(sw, /promptforge-v14/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -570,9 +570,10 @@ test("static contracts: Pro/Support section is clear, honest, and wired", async 
   assert.match(html, /free and fully useful today/);
   assert.match(html, /not available for purchase\s+yet/);
   assert.match(html, /No payment is taken in this app/);
-  // Sponsor/crypto are disabled placeholders; no wallet or checkout exists.
-  assert.match(html, /id="sponsor-btn"[^>]*disabled/);
-  assert.match(html, /id="crypto-btn"[^>]*disabled/);
+  // Support goes through the coffee icon / official donate page only.
+  assert.doesNotMatch(html, /id="sponsor-btn"|id="crypto-btn"|Sponsor — coming soon/);
+  assert.match(html, /coffee icon/);
+  assert.match(html, /arj-donate\.pages\.dev/);
   assert.match(html, /Never send money or crypto/);
   assert.doesNotMatch(html + app, /stripe|paypal|checkout\.|0x[0-9a-fA-F]{40}|bc1[a-z0-9]{20,}/i);
   // Every registry feature is listed in the section, and vice versa.
@@ -780,7 +781,7 @@ test("static contracts: second MiniMax pass (SW scope, banners, focus, sizes)", 
   // SW only deletes/matches its own caches.
   assert.match(sw, /key\.startsWith\("promptforge-"\)/);
   assert.doesNotMatch(sw, /caches\.match\(/);
-  assert.match(sw, /promptforge-v11/);
+  assert.match(sw, /promptforge-v14/);
   // Persistent conflict/delete/corrupt handling, not toast-only.
   for (const needle of [
     "sync-banners", "draft-status", "sr-announcer", "recovery-panel",

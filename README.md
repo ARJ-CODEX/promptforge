@@ -16,17 +16,17 @@
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.2 (2026-12-19)
+**Current version:** 1.0.3 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/promptforge/releases) (tag `v1.0.2`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/promptforge/releases) (tag `v1.0.3`)
 
-Version 1.0.2 is a native Android release by A.R.J. Download `PromptForge-1.0.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.3 is a native Android release by A.R.J. Download `PromptForge-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release and no payment is taken in the app. To support A.R.J voluntarily, use the coffee icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -46,7 +46,7 @@ Back inside PromptForge works immediately: it closes the open panel, sheet, or v
 - 📊 **Live stats** — characters, words, and a clearly labeled rough token estimate (`tokens (est.)`; real counts vary by model tokenizer) before you paste into an AI chat
 - 📤 **Import / Export** — back up or share your whole library as a JSON file, including version history (wrapped exports from other tools are also accepted), or export a single prompt as `.txt`; imports are validated entry by entry, deduplicated, and applied atomically
 - 💾 **Autosave** — your draft (title, icon, tags, template, variable values) survives refreshes; corrupt saved data is quarantined (downloadable under Backup → Quarantined data) instead of overwritten, blocked storage runs session-only with a clear banner, and storage failures are reported honestly
-- ★ **Pro & Support, honestly** — every current feature is free; Pro is planned but not available for purchase yet, sponsor/crypto are disabled placeholders (no wallet published), and license keys can only be format-checked locally until verification is configured — nothing can charge you
+- ★ **Pro & Support, honestly** — every current feature is free; Pro is planned but not available for purchase yet, voluntary support goes through the coffee icon / official donate page, and license keys can only be format-checked locally until verification is configured — nothing can charge you
 - 🔒 **Offline after first load** — installable PWA with a service-worker app shell (icons cached best-effort so one missing icon cannot break offline use; activation only ever deletes PromptForge caches, never other apps on the same origin); multi-tab safe with persistent conflict/delete/corruption banners instead of last-writer-wins, no account, API key, or tracking
 
 ## Getting Started
@@ -73,10 +73,10 @@ no account and no upgrade limits.
 the app's **★ Pro & Support** section as plans, not finished features. There
 is no price and no checkout.
 
-- **Sponsor / crypto payment:** coming soon — placeholders only. No sponsor
-  page and no crypto wallet address have been published yet, so both controls
-  are disabled. Never send money or crypto to any address claiming to be
-  PromptForge or A.R.J unless it is linked from the app or this repository.
+- **Support A.R.J:** voluntarily, through the coffee icon in the app or the
+  official donate page (https://arj-donate.pages.dev). Pro cannot be bought
+  yet. Never send money or crypto to any other address or page claiming to
+  be PromptForge or A.R.J.
 - **License keys:** the activation box validates the `PF-XXXX-XXXX-XXXX-XXXX`
   format locally. License verification is not configured yet, so activation
   cannot complete today; keys are never stored or sent, and checking one never

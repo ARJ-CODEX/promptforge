@@ -4,6 +4,10 @@ Official downloads: https://github.com/ARJ-CODEX/promptforge/releases
 
 All notable changes to PromptForge are documented here.
 
+## [1.0.3] - 2026-12-26
+
+- Added the A.R.J link icons (GitHub, A.R.J apps home, and coffee donate) in the menu/sidebar and fixed bottom footer where the layout allows, with the official donate page for voluntary support.
+
 ## [1.0.2] - 2026-12-19
 
 - Fixed offline shell missing locale-en.js (cache promptforge-v11), Android Back now closes the guide, removed backdrop blur from the exit dialog, and hardened multi-tab restore saving.
