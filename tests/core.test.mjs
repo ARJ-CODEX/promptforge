@@ -189,7 +189,7 @@ test("static app contracts: offline, navigation, license, and brand", async () =
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /\.editor-panel \{ order: 1; \}/);
   assert.doesNotMatch(css, /teal/i);
-  assert.match(sw, /promptforge-v14/);
+  assert.match(sw, /promptforge-v15/);
   assert.match(sw, /core\.js/);
   assert.equal(JSON.parse(manifest).short_name, "PromptForge");
   assert.match(license, /A\.R\.J Proprietary License/);
@@ -781,7 +781,7 @@ test("static contracts: second MiniMax pass (SW scope, banners, focus, sizes)", 
   // SW only deletes/matches its own caches.
   assert.match(sw, /key\.startsWith\("promptforge-"\)/);
   assert.doesNotMatch(sw, /caches\.match\(/);
-  assert.match(sw, /promptforge-v14/);
+  assert.match(sw, /promptforge-v15/);
   // Persistent conflict/delete/corrupt handling, not toast-only.
   for (const needle of [
     "sync-banners", "draft-status", "sr-announcer", "recovery-panel",

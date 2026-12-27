@@ -886,7 +886,7 @@
     Object.freeze({ id: "version-history", plan: "free", status: "available", label: "Version history with compare and restore" }),
     Object.freeze({ id: "backup-import-export", plan: "free", status: "available", label: "Backup export and validated import" }),
     Object.freeze({ id: "offline-pwa", plan: "free", status: "available", label: "Offline use after first load, no account" }),
-    Object.freeze({ id: "curated-prompt-packs", plan: "pro", status: "planned", label: "Curated prompt packs by A.R.J" }),
+    Object.freeze({ id: "curated-prompt-packs", plan: "pro", status: "planned", label: "Curated prompt packs" }),
     Object.freeze({ id: "batch-tools", plan: "pro", status: "planned", label: "Batch tools: bulk tagging and extra export formats" }),
     Object.freeze({ id: "priority-support", plan: "pro", status: "planned", label: "Priority support from A.R.J" }),
   ]);

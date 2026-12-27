@@ -14,7 +14,7 @@ test("offline shell precaches every script index.html loads", () => {
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
   assert.ok(scripts.includes("locale-en.js"));
   for (const s of scripts) assert.ok(sw.includes(`"./${s}"`), `sw precaches ${s}`);
-  assert.match(sw, /promptforge-v14/);
+  assert.match(sw, /promptforge-v15/);
 });
 
 test("Android Back closes the guide via its close hook, not history", () => {
